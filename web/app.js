@@ -35,7 +35,37 @@ async function json(url, opts) {
 
 let currentRunId = null;
 let currentAudit = null;
+let currentView = 'levantamentos';
 const selectedKeys = new Set();
+
+const VIEW_LABELS = {
+  levantamentos: 'Levantamentos & Importação',
+  mapa: 'Mapa & Pontos',
+  inventario: 'Arquivos & ATOM',
+  qualidade: 'Qualidade & Pipeline',
+  sobre: 'Sobre o GNSS-LAB',
+};
+
+function switchView(viewId) {
+  currentView = viewId;
+  document.querySelectorAll('.view').forEach(el => {
+    el.classList.toggle('hidden', el.id !== `view-${viewId}`);
+  });
+  document.querySelectorAll('#navigation button[data-view]').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.view === viewId);
+  });
+  const projLabel = currentAudit
+    ? (currentAudit.project_name || (currentAudit.role === 'base' ? 'Base' : 'Rover'))
+    : '';
+  text('survey-title', projLabel ? `${projLabel} · ${VIEW_LABELS[viewId] || viewId}` : (VIEW_LABELS[viewId] || viewId));
+  if (viewId === 'mapa' && currentAudit) {
+    drawMap();
+  }
+}
+
+document.querySelectorAll('#navigation button[data-view]').forEach(btn => {
+  btn.addEventListener('click', () => switchView(btn.dataset.view));
+});
 
 const mapState = {
   mode: 'pan', // 'pan' | 'rect' | 'poly'
@@ -664,7 +694,32 @@ function show(a) {
   $('archive-run').classList.remove('hidden');
 
   const projLabel = a.project_name || (a.role === 'base' ? 'Base' : 'Rover');
-  text('survey-title', `${projLabel} · ${a.role === 'base' ? 'Base' : 'Rover'} · ${a.target_date}`);
+  text('survey-title', `${projLabel} · ${VIEW_LABELS[currentView] || currentView}`);
+
+  // Quality summary metrics
+  $('quality-metrics').replaceChildren();
+  const ptsAll = a.points || [];
+  const hrmsVals = ptsAll.map(p => parseFloat(p.original_fields?.HRMS)).filter(Number.isFinite);
+  const vrmsVals = ptsAll.map(p => parseFloat(p.original_fields?.VRMS)).filter(Number.isFinite);
+  const pdopVals = ptsAll.map(p => parseFloat(p.original_fields?.PDOP)).filter(Number.isFinite);
+  const statusCounts = {};
+  ptsAll.forEach(p => {
+    const st = p.status_original || '—';
+    statusCounts[st] = (statusCounts[st] || 0) + 1;
+  });
+  const statusText = Object.entries(statusCounts).map(([k, v]) => `${k}: ${v}`).join(' · ') || '—';
+  const fmtRange = arr => arr.length ? `${Math.min(...arr).toFixed(3)} – ${Math.max(...arr).toFixed(3)}` : '—';
+  for (const [lbl, val] of [
+    ['Soluções de campo', statusText],
+    ['HRMS (m)', fmtRange(hrmsVals)],
+    ['VRMS (m)', fmtRange(vrmsVals)],
+    ['PDOP', fmtRange(pdopVals)],
+  ]) {
+    const m = document.createElement('div');
+    m.className = 'metric';
+    m.append(node('span', lbl), node('strong', val));
+    $('quality-metrics').append(m);
+  }
 
   $('inventory-badge').replaceChildren();
   if (a.inventory_status) {

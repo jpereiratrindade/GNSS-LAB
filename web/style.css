@@ -109,23 +109,29 @@ aside.sidebar {
 }
 
 aside nav { display: grid; gap: 5px; }
-aside nav a {
+aside nav button.nav-btn {
   display: flex;
   align-items: center;
-  gap: 12px;
+  width: 100%;
+  gap: 11px;
   padding: 11px 14px;
+  text-align: left;
+  background: transparent;
   color: #b5cddd;
   border: 1px solid transparent;
   border-radius: 9px;
-  font-weight: 600;
-  text-decoration: none;
+  font-weight: 650;
 }
 
-aside nav a:hover, aside nav a:focus {
+aside nav button.nav-btn:hover,
+aside nav button.nav-btn.active {
   background: #ffffff13;
   border-color: #ffffff19;
   color: #fff;
-  text-decoration: none;
+}
+
+aside nav button.nav-btn.active {
+  border-left: 3px solid var(--sky);
 }
 
 .sidebar-bottom { margin-top: auto; }

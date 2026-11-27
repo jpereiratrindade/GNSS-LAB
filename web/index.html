@@ -21,15 +21,14 @@
         <strong>GNSS-LAB</strong>
       </div>
     </div>
-    <p class="sidebar-subtitle">Auditoria e decodificação</p>
+    <p class="sidebar-subtitle">Auditoria, cartografia e decodificação</p>
     <div class="navlabel">ESPAÇO DE TRABALHO</div>
-    <nav aria-label="Navegação principal">
-      <a href="#import">Importar levantamento</a>
-      <a href="#history">Histórico de auditorias</a>
-      <a href="#raw">Observações GNSS</a>
-      <a href="#decode-panel">Decodificação ATOM</a>
-      <a href="#points">Pontos recuperados</a>
-      <a href="#pipeline">Processamento</a>
+    <nav aria-label="Navegação principal" id="navigation">
+      <button type="button" class="nav-btn active" data-view="levantamentos"><span>⇩</span> Levantamentos &amp; Importação</button>
+      <button type="button" class="nav-btn" data-view="mapa"><span>⌖</span> Mapa &amp; Pontos</button>
+      <button type="button" class="nav-btn" data-view="inventario"><span>▤</span> Arquivos &amp; ATOM</button>
+      <button type="button" class="nav-btn" data-view="qualidade"><span>◈</span> Qualidade &amp; Pipeline</button>
+      <button type="button" class="nav-btn" data-view="sobre"><span>ⓘ</span> Sobre o GNSS-LAB</button>
     </nav>
     <div class="sidebar-bottom">
       <div class="side-note">
@@ -63,7 +62,7 @@
       <div class="crumb">
         <span class="crumb-root">GNSS-LAB</span>
         <span class="crumb-slash">/</span>
-        <strong id="survey-title">Levantamentos Ashtech ProMark 100 / 200</strong>
+        <strong id="survey-title">Levantamentos &amp; Importação</strong>
       </div>
       <div class="top-status">
         <span class="status-pulse"></span>
@@ -72,192 +71,220 @@
     </header>
 
     <main>
-      <section id="import">
-        <h2>Importar levantamento</h2>
-        <p>Preserve o ZIP original da base ou do rover. A auditoria e a decodificação não alteram os dados originais.</p>
-        <form id="form">
-          <label>Data de campo
-            <input type="date" id="date" required>
-          </label>
-          <label>Receptor
-            <select id="role">
-              <option value="base">Base</option>
-              <option value="rover">Rover</option>
-            </select>
-          </label>
-          <label>Arquivo ZIP
-            <input type="file" id="zip" accept=".zip" required>
-          </label>
-          <button id="submit" type="submit">Importar e auditar</button>
-        </form>
-        <p id="status" role="status"></p>
-      </section>
-
-      <section id="history">
-        <h2>Histórico</h2>
-        <div class="history-row">
-          <label>Auditoria registrada
-            <select id="runs">
-              <option value="">Nenhuma selecionada</option>
-            </select>
-          </label>
-          <button type="button" id="archive-run" class="outline danger hidden">Arquivar importação</button>
-        </div>
-        <div id="inventory-badge" style="margin-top:10px"></div>
-      </section>
-
-      <div id="summary" class="metrics"></div>
-
-      <section id="raw">
-        <h2>Inventário completo &amp; Observações GNSS</h2>
-        <p id="candidate">Importe um levantamento para examinar seus arquivos CSV, brutos GNSS e auxiliares.</p>
-        <div class="scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Arquivo</th>
-                <th>Tipo</th>
-                <th>Bytes</th>
-                <th>Quadros / Pontos</th>
-                <th>Falhas CRC</th>
-                <th>Semanas GPS</th>
-                <th>Diagnóstico</th>
-                <th>Ação</th>
-              </tr>
-            </thead>
-            <tbody id="files"></tbody>
-          </table>
-        </div>
-      </section>
-
-      <section id="decode-panel">
-        <h2>Decodificação ATOM &amp; Derivados (Patch 002)</h2>
-        <p id="decode-status">Selecione um arquivo bruto acima e clique em <strong>Decodificar ATOM</strong> para gerar derivados versionados.</p>
-        <div id="decode-history" class="hidden" style="margin-bottom:12px">
-          <label>Execução derivada
-            <select id="decodes"></select>
-          </label>
-        </div>
-        <div id="decode-metrics" class="metrics"></div>
-        <div id="decode-exports" class="decode-exports"></div>
-        <div id="decode-warnings"></div>
-
-        <h3>Eventos e atributos (Grupo 4 · ATR)</h3>
-        <div class="scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Quadro</th>
-                <th>Offset (B)</th>
-                <th>Subtipo</th>
-                <th>Tipo</th>
-                <th>Valor / Identificador</th>
-                <th>Estado</th>
-              </tr>
-            </thead>
-            <tbody id="atr-rows"></tbody>
-          </table>
-        </div>
-
-        <h3>Observáveis (Grupo 2 · MES) e Skyplot</h3>
-        <div id="mes-notice" class="notice">
-          Nenhuma decodificação executada ainda. Observações de código/fase e skyplot não são fabricados quando a especificação ou posição de referência estão ausentes.
-        </div>
-      </section>
-
-      <section id="points">
-        <h2>Pontos recuperados</h2>
-        <p id="points-summary">Coordenadas nativas de campo — não corrigidas nem validadas. Altitude elipsoidal em metros.</p>
-        <div id="exports"></div>
-        <div class="map-toolbar">
-          <div class="map-controls">
-            <label>Arquivo CSV
-              <select id="csv-filter"><option value="all">Todos os CSVs</option></select>
+      <!-- SEÇÃO 1: LEVANTAMENTOS & IMPORTAÇÃO -->
+      <div class="view" id="view-levantamentos">
+        <section id="import">
+          <h2>Importar levantamento (ZIP)</h2>
+          <p>Preserve o ZIP original da base ou do rover. A auditoria e a decodificação não alteram os dados originais.</p>
+          <form id="form">
+            <label>Data de campo
+              <input type="date" id="date" required>
             </label>
-            <label>Colorir por
-              <select id="color-by">
-                <option value="status">Status (RAW / SDGPS)</option>
-                <option value="altitude">Altitude h (m)</option>
-                <option value="hrms">HRMS</option>
-                <option value="vrms">VRMS</option>
-                <option value="pdop">PDOP</option>
-                <option value="satellites">Satélites</option>
-                <option value="occupation">Ocupação (s)</option>
-                <option value="sequence">Sequência</option>
+            <label>Receptor
+              <select id="role">
+                <option value="base">Base</option>
+                <option value="rover">Rover</option>
               </select>
             </label>
-            <label>Buscar ID
-              <input type="search" id="point-search" placeholder="Ex.: 0099" style="width:110px">
+            <label>Arquivo ZIP
+              <input type="file" id="zip" accept=".zip" required>
             </label>
-            <label style="display:flex;align-items:center;gap:5px;padding-top:18px">
-              <input type="checkbox" id="show-labels"> Rótulos
+            <button id="submit" type="submit">Importar e auditar</button>
+          </form>
+          <p id="status" role="status"></p>
+        </section>
+
+        <section id="history">
+          <h2>Histórico de auditorias</h2>
+          <div class="history-row">
+            <label>Auditoria selecionada
+              <select id="runs">
+                <option value="">Nenhuma selecionada</option>
+              </select>
             </label>
-            <label>Marcador
-              <input type="range" id="marker-size" min="2" max="10" value="4.5" step="0.5" style="width:80px">
-            </label>
+            <button type="button" id="archive-run" class="outline danger hidden">Arquivar importação</button>
           </div>
-          <div class="map-controls">
-            <button type="button" id="mode-pan" class="outline small active-tool">Pan/Clique</button>
-            <button type="button" id="mode-rect" class="outline small">Retângulo</button>
-            <button type="button" id="mode-poly" class="outline small">Polígono</button>
-            <button type="button" id="clear-sel" class="outline small">Limpar</button>
-            <button type="button" id="zoom-in" class="outline small">+</button>
-            <button type="button" id="zoom-out" class="outline small">−</button>
-            <button type="button" id="zoom-fit" class="outline small">Ajustar</button>
-            <button type="button" id="map-expand" class="outline small">Expandir</button>
-            <button type="button" id="map-fullscreen" class="outline small">Tela cheia</button>
-          </div>
-        </div>
-        <div id="map-legend" class="map-legend" style="margin-bottom:8px"></div>
-        <div class="map-wrap">
-          <div class="map-stage">
-            <canvas id="map-canvas" width="960" height="500"></canvas>
-            <div class="map-hud">
-              <span id="map-cursor">Cursor: —</span>
-              <span id="map-sel-count">Selecionados: 0</span>
+          <div id="inventory-badge" style="margin-top:12px"></div>
+        </section>
+
+        <div id="summary" class="metrics"></div>
+      </div>
+
+      <!-- SEÇÃO 2: MAPA & PONTOS -->
+      <div class="view hidden" id="view-mapa">
+        <section id="points">
+          <h2>Mapa &amp; Pontos recuperados</h2>
+          <p id="points-summary">Coordenadas nativas de campo — não corrigidas nem validadas. Altitude elipsoidal em metros.</p>
+          <div id="exports"></div>
+          <div class="map-toolbar">
+            <div class="map-controls">
+              <label>Arquivo CSV
+                <select id="csv-filter"><option value="all">Todos os CSVs</option></select>
+              </label>
+              <label>Colorir por
+                <select id="color-by">
+                  <option value="status">Status (RAW / SDGPS)</option>
+                  <option value="altitude">Altitude h (m)</option>
+                  <option value="hrms">HRMS</option>
+                  <option value="vrms">VRMS</option>
+                  <option value="pdop">PDOP</option>
+                  <option value="satellites">Satélites</option>
+                  <option value="occupation">Ocupação (s)</option>
+                  <option value="sequence">Sequência</option>
+                </select>
+              </label>
+              <label>Buscar ID
+                <input type="search" id="point-search" placeholder="Ex.: 0099" style="width:110px">
+              </label>
+              <label style="display:flex;align-items:center;gap:5px;padding-top:18px">
+                <input type="checkbox" id="show-labels"> Rótulos
+              </label>
+              <label>Marcador
+                <input type="range" id="marker-size" min="2" max="10" value="4.5" step="0.5" style="width:80px">
+              </label>
+            </div>
+            <div class="map-controls">
+              <button type="button" id="mode-pan" class="outline small active-tool">Pan/Clique</button>
+              <button type="button" id="mode-rect" class="outline small">Retângulo</button>
+              <button type="button" id="mode-poly" class="outline small">Polígono</button>
+              <button type="button" id="clear-sel" class="outline small">Limpar</button>
+              <button type="button" id="zoom-in" class="outline small">+</button>
+              <button type="button" id="zoom-out" class="outline small">−</button>
+              <button type="button" id="zoom-fit" class="outline small">Ajustar</button>
+              <button type="button" id="map-expand" class="outline small">Expandir</button>
+              <button type="button" id="map-fullscreen" class="outline small">Tela cheia</button>
             </div>
           </div>
-          <div id="point-detail" class="point-detail">
-            <strong>Ponto selecionado</strong>
-            <p style="margin:6px 0 0;font-size:.8rem">Clique em um ponto no mapa ou na tabela para inspecionar coordenadas nativas, projeção UTM (PROJ), origem e datas.</p>
+          <div id="map-legend" class="map-legend" style="margin-bottom:8px"></div>
+          <div class="map-wrap">
+            <div class="map-stage">
+              <canvas id="map-canvas" width="960" height="500"></canvas>
+              <div class="map-hud">
+                <span id="map-cursor">Cursor: —</span>
+                <span id="map-sel-count">Selecionados: 0</span>
+              </div>
+            </div>
+            <div id="point-detail" class="point-detail">
+              <strong>Ponto selecionado</strong>
+              <p style="margin:6px 0 0;font-size:.8rem">Clique em um ponto no mapa ou na tabela para inspecionar coordenadas nativas, projeção UTM (PROJ), origem e datas.</p>
+            </div>
           </div>
-        </div>
-        <div class="scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>ID</th>
-                <th>Origem (CSV:linha)</th>
-                <th>CRS</th>
-                <th>Latitude (Y)</th>
-                <th>Longitude (X)</th>
-                <th>h (m)</th>
-                <th>Status</th>
-                <th>Data original / Hipótese +1024s</th>
-                <th>Ocup. / Antena</th>
-                <th>Sat / PDOP</th>
-                <th>HRMS / VRMS</th>
-                <th>Registro</th>
-              </tr>
-            </thead>
-            <tbody id="pointrows"></tbody>
-          </table>
-        </div>
-      </section>
+          <div class="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Origem (CSV:linha)</th>
+                  <th>CRS</th>
+                  <th>Latitude (Y)</th>
+                  <th>Longitude (X)</th>
+                  <th>h (m)</th>
+                  <th>Status</th>
+                  <th>Data original / Hipótese +1024s</th>
+                  <th>Ocup. / Antena</th>
+                  <th>Sat / PDOP</th>
+                  <th>HRMS / VRMS</th>
+                  <th>Registro</th>
+                </tr>
+              </thead>
+              <tbody id="pointrows"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
 
-      <section id="pipeline">
-        <h2>Rumo à solução geodésica</h2>
-        <ol>
-          <li>Ingestão e auditoria — disponível (Patch 001)</li>
-          <li>Decodificação ATOM, eventos ATR e efemérides RTCM 1019 — experimental (Patch 002)</li>
-          <li>ATOM MES (2/v1) completo e RINEX OBS/NAV validado — pendente</li>
-          <li>Ocupações e sincronização base/rover — pendente</li>
-          <li>Referência da base, RBMC/PPP e antenas — pendente</li>
-          <li>Processamento diferencial (RTKLIB) e controle de qualidade — pendente</li>
-        </ol>
-        <p><strong>Processamento bloqueado (<code>ready_for_ppk: false</code>):</strong> recuperar e catalogar quadros não comprova precisão centimétrica.</p>
-        <ul id="limitations"></ul>
-      </section>
+      <!-- SEÇÃO 3: ARQUIVOS & ATOM -->
+      <div class="view hidden" id="view-inventario">
+        <section id="raw">
+          <h2>Inventário completo &amp; Observações GNSS</h2>
+          <p id="candidate">Importe um levantamento para examinar seus arquivos CSV, brutos GNSS e auxiliares.</p>
+          <div class="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Arquivo</th>
+                  <th>Tipo</th>
+                  <th>Bytes</th>
+                  <th>Quadros / Pontos</th>
+                  <th>Falhas CRC</th>
+                  <th>Semanas GPS</th>
+                  <th>Diagnóstico</th>
+                  <th>Ação</th>
+                </tr>
+              </thead>
+              <tbody id="files"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="decode-panel">
+          <h2>Decodificação ATOM &amp; Derivados</h2>
+          <p id="decode-status">Selecione um arquivo bruto acima e clique em <strong>Decodificar ATOM</strong> para gerar derivados versionados.</p>
+          <div id="decode-history" class="hidden" style="margin-bottom:12px">
+            <label>Execução derivada
+              <select id="decodes"></select>
+            </label>
+          </div>
+          <div id="decode-metrics" class="metrics"></div>
+          <div id="decode-exports" class="decode-exports"></div>
+          <div id="decode-warnings"></div>
+
+          <h3>Eventos e atributos (Grupo 4 · ATR)</h3>
+          <div class="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Quadro</th>
+                  <th>Offset (B)</th>
+                  <th>Subtipo</th>
+                  <th>Tipo</th>
+                  <th>Valor / Identificador</th>
+                  <th>Estado</th>
+                </tr>
+              </thead>
+              <tbody id="atr-rows"></tbody>
+            </table>
+          </div>
+
+          <h3>Observáveis (Grupo 2 · MES) e Skyplot</h3>
+          <div id="mes-notice" class="notice">
+            Nenhuma decodificação executada ainda. Observações de código/fase e skyplot não são fabricados quando a especificação ou posição de referência estão ausentes.
+          </div>
+        </section>
+      </div>
+
+      <!-- SEÇÃO 4: QUALIDADE & PIPELINE -->
+      <div class="view hidden" id="view-qualidade">
+        <section id="quality-summary">
+          <h2>Indicadores de qualidade de campo</h2>
+          <p>Estimativas registradas pelo receptor em campo. Não constituem validação independente nem comprovam precisão centimétrica.</p>
+          <div id="quality-metrics" class="metrics"></div>
+        </section>
+
+        <section id="pipeline">
+          <h2>Rumo à solução geodésica</h2>
+          <ol>
+            <li>Ingestão e auditoria — disponível (Patch 001 / 002.1)</li>
+            <li>Decodificação ATOM, eventos ATR e efemérides RTCM 1019 / RINEX NAV — experimental (Patch 002)</li>
+            <li>Ambiente cartográfico com projeção PROJ e seleção espacial — disponível (Patch 002.2)</li>
+            <li>ATOM MES (2/v1) completo e RINEX OBS validado — pendente</li>
+            <li>Ocupações, sincronização base/rover e referência (RBMC/PPP) — pendente</li>
+            <li>Processamento diferencial (RTKLIB) e controle de qualidade — pendente</li>
+          </ol>
+          <p><strong>Processamento bloqueado (<code>ready_for_ppk: false</code>):</strong> recuperar e visualizar pontos não comprova precisão centimétrica.</p>
+          <ul id="limitations"></ul>
+        </section>
+      </div>
+
+      <!-- SEÇÃO 5: SOBRE -->
+      <div class="view hidden" id="view-sobre">
+        <section>
+          <h2>Sobre o GNSS-LAB</h2>
+          <p><strong>Versão:</strong> Patch 002.2 · v0.2.2 · Licença <strong>GNU General Public License v3.0 (GPL-3.0)</strong>.</p>
+          <p>Sistema local de auditoria, exploração geoespacial e futuro processamento geodésico diferencial de levantamentos Ashtech ProMark 100/200, construído em C++26, PROJ, LibArchive, OpenSSL e Boost.Beast, com interface web leve inspirada na identidade visual do ecossistema MORFO.</p>
+          <p><strong>Sempre pronto. Sempre incompleto.</strong> Originais imutáveis, derivados versionados e distinção explícita entre pontos recuperados em campo, pontos corrigidos e pontos validados.</p>
+        </section>
+      </div>
     </main>
   </div>
 </div>
