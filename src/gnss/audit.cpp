@@ -6,12 +6,14 @@
 #include <archive.h>
 #include <archive_entry.h>
 #include <boost/json.hpp>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <ctime>
 #include <iomanip>
 #include <map>
 #include <optional>
+#include <proj.h>
 #include <regex>
 #include <sstream>
 #include <stdexcept>
@@ -149,6 +151,21 @@ void parse_points_csv(std::string_view body,
             } else {
                 issues.push_back(J::value("Linha " + std::to_string(line_no) + ": CRS/coordenadas nao confirmados"));
             }
+            if (!d["Year"].empty() && !d["Month"].empty() && !d["Day"].empty()) {
+                try {
+                    const int yy = std::stoi(d["Year"]);
+                    const unsigned mm = static_cast<unsigned>(std::stoi(d["Month"]));
+                    const unsigned dd = static_cast<unsigned>(std::stoi(d["Day"]));
+                    const std::chrono::year_month_day ymd{
+                        std::chrono::year{yy}, std::chrono::month{mm}, std::chrono::day{dd}};
+                    if (ymd.ok()) {
+                        const std::chrono::sys_days sd{ymd};
+                        p["date_original"] = time::format_date(sd);
+                        p["date_plus_1024_weeks"] = time::format_date(sd + std::chrono::weeks{1024});
+                    }
+                } catch (...) {
+                }
+            }
             pts.push_back(std::move(p));
         } catch (const std::exception& e) {
             issues.push_back(J::value("Linha " + std::to_string(line_no) + ": " + e.what()));
@@ -162,6 +179,45 @@ struct ArchiveGuard {
         archive_read_free(a);
     }
 };
+
+struct ProjTransform {
+    PJ_CONTEXT* ctx = nullptr;
+    PJ* pj = nullptr;
+    std::string version;
+
+    ProjTransform() {
+        ctx = proj_context_create();
+        PJ* raw = proj_create_crs_to_crs(ctx, "EPSG:4674", "EPSG:4326", nullptr);
+        if (raw) {
+            pj = proj_normalize_for_visualization(ctx, raw);
+            proj_destroy(raw);
+        }
+        const auto info = proj_info();
+        version = info.version ? std::string(info.version) : "unknown";
+    }
+
+    ~ProjTransform() {
+        if (pj) proj_destroy(pj);
+        if (ctx) proj_context_destroy(ctx);
+    }
+
+    std::optional<std::tuple<double, double, double>> to_wgs84(double lon, double lat, double h) const {
+        if (!pj) return std::nullopt;
+        PJ_COORD c = proj_coord(lon, lat, h, 0.0);
+        PJ_COORD out = proj_trans(pj, PJ_FWD, c);
+        if (proj_errno(pj) != 0 || !std::isfinite(out.xyz.x) || !std::isfinite(out.xyz.y)) {
+            return std::nullopt;
+        }
+        return std::make_tuple(out.xyz.x, out.xyz.y, std::isfinite(out.xyz.z) ? out.xyz.z : h);
+    }
+};
+
+std::string capitalize_project(std::string s) {
+    if (!s.empty()) {
+        s[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(s[0])));
+    }
+    return s;
+}
 
 }  // namespace
 
@@ -199,6 +255,7 @@ std::string audit_zip(std::string_view data,
         std::map<std::string, std::string> seen;
         std::size_t total = 0, count = 0;
         std::size_t gfile_count = 0, total_obs_frames = 0;
+        std::string project_name;
         archive_entry* e = nullptr;
         int rc = 0;
 
@@ -243,6 +300,7 @@ std::string audit_zip(std::string_view data,
 
             static const std::regex kGFileRe("G[0-9A-Z]{5}[0-9]{2}\\.[0-9]{3}", std::regex::icase);
             if (std::regex_match(name, kGFileRe)) {
+                f["file_role"] = "gnss_raw";
                 ++gfile_count;
                 const auto a = atom::decode_atom_stream(buf_str);
                 total_obs_frames += a.obs_frames;
@@ -306,11 +364,17 @@ std::string audit_zip(std::string_view data,
                     buf_str.find("Id,Description,X,Y,Z,") != std::string::npos &&
                     buf_str.find("COMPD_CS[") != std::string::npos;
                 if (ext == ".csv" || looks_like_job_csv) {
+                    f["file_role"] = "points_csv";
                     J::array issues;
                     const auto before = pts.size();
                     parse_points_csv(buf_str, path, h, pts, issues);
                     f["point_count"] = pts.size() - before;
                     f["csv_issues"] = issues;
+                    if (project_name.empty() && (pts.size() > before)) {
+                        project_name = capitalize_project(fs::path(name).stem().string());
+                    }
+                } else {
+                    f["file_role"] = "auxiliary";
                 }
             }
             files.push_back(std::move(f));
@@ -319,49 +383,77 @@ std::string audit_zip(std::string_view data,
             throw std::runtime_error("ZIP incompleto ou invalido");
         }
 
+        ProjTransform proj_xf;
         J::array features;
         std::size_t geo_point_count = 0;
-        std::size_t geojson_omitted_non_wgs84 = 0;
+        std::size_t proj_transformed_count = 0;
         std::ostringstream co;
         co << "id,description,native_crs,longitude,latitude,altitude_elipsoidal_m,record_status,quality,source,sha256,line\n"
            << std::setprecision(15);
-        for (const auto& pv : pts) {
-            const auto& p = pv.as_object();
+        for (auto& pv : pts) {
+            auto& p = pv.as_object();
             if (!p.contains("longitude")) {
                 continue;
             }
             ++geo_point_count;
+            const double nat_lon = p.at("longitude").as_double();
+            const double nat_lat = p.at("latitude").as_double();
+            const double nat_h = p.at("altitude_elipsoidal_m").as_double();
             const std::string ncrs =
                 (p.contains("native_crs") && p.at("native_crs").is_string())
                     ? std::string(p.at("native_crs").as_string())
                     : "";
-            if (ncrs == "EPSG:4326") {
-                J::array coords{p.at("longitude"), p.at("latitude"), p.at("altitude_elipsoidal_m")};
-                auto props = p;
-                props.erase("longitude");
-                props.erase("latitude");
-                features.push_back(J::object{
-                    {"type", "Feature"},
-                    {"geometry", J::object{{"type", "Point"}, {"coordinates", coords}}},
-                    {"properties", props},
-                });
-            } else {
-                ++geojson_omitted_non_wgs84;
+
+            double viz_lon = nat_lon;
+            double viz_lat = nat_lat;
+            double viz_h = nat_h;
+            std::string viz_transform = "identidade (nativo EPSG:4326)";
+
+            if (ncrs == "EPSG:4674") {
+                if (auto wgs = proj_xf.to_wgs84(nat_lon, nat_lat, nat_h)) {
+                    viz_lon = std::get<0>(*wgs);
+                    viz_lat = std::get<1>(*wgs);
+                    viz_h = std::get<2>(*wgs);
+                    viz_transform = "PROJ " + proj_xf.version + " (EPSG:4674 -> EPSG:4326)";
+                    ++proj_transformed_count;
+                } else {
+                    viz_transform = "falha_proj_fallback_nativo";
+                }
             }
+            p["visualization_crs"] = "EPSG:4326";
+            p["visualization_longitude"] = viz_lon;
+            p["visualization_latitude"] = viz_lat;
+            p["visualization_altitude_m"] = viz_h;
+            p["visualization_transform"] = viz_transform;
+
+            J::array coords{viz_lon, viz_lat, viz_h};
+            auto props = p;
+            props["native_longitude"] = nat_lon;
+            props["native_latitude"] = nat_lat;
+            props["native_altitude_elipsoidal_m"] = nat_h;
+            props.erase("longitude");
+            props.erase("latitude");
+            features.push_back(J::object{
+                {"type", "Feature"},
+                {"geometry", J::object{{"type", "Point"}, {"coordinates", coords}}},
+                {"properties", props},
+            });
+
             auto q = [&](const char* k) { return csv_quote(p.at(k).as_string()); };
             co << q("id") << ',' << q("description") << ',' << csv_quote(ncrs) << ','
-               << p.at("longitude").as_double() << ','
-               << p.at("latitude").as_double() << ','
-               << p.at("altitude_elipsoidal_m").as_double() << ','
+               << nat_lon << ',' << nat_lat << ',' << nat_h << ','
                << q("record_status") << ',' << q("quality") << ','
                << q("source") << ',' << q("sha256") << ','
                << p.at("line").as_int64() << '\n';
         }
         write_binary_file(out / "points.csv", co.str());
-        J::object geojson_obj{{"type", "FeatureCollection"}, {"features", features}};
-        if (geojson_omitted_non_wgs84 > 0) {
-            geojson_obj["crs_note"] = "Pontos EPSG:4674 (SIRGAS 2000) omitidos do GeoJSON RFC 7946 por ausencia de transformacao documentada para WGS 84; utilize points.csv ou audit.json.";
-        }
+        J::object geojson_obj{
+            {"type", "FeatureCollection"},
+            {"crs_note", proj_transformed_count > 0
+                             ? "GeoJSON RFC 7946 em EPSG:4326 transformado explicitamente via PROJ a partir de EPSG:4674; coordenadas nativas preservadas em properties."
+                             : "GeoJSON RFC 7946 em EPSG:4326."},
+            {"features", features},
+        };
         write_binary_file(out / "points.geojson", J::serialize(geojson_obj));
 
         const std::string inventory_status =
@@ -382,19 +474,26 @@ std::string audit_zip(std::string_view data,
         } else if (total_obs_frames == 0) {
             warnings.push_back("Arquivos GNSS presentes sem quadros de observacao (grupo 2/v1).");
         }
-        if (geojson_omitted_non_wgs84 > 0) {
-            warnings.push_back(J::value(std::to_string(geojson_omitted_non_wgs84) +
-                               " pontos em EPSG:4674 (SIRGAS 2000) preservados em CSV/JSON nativos e omitidos do GeoJSON WGS 84."));
+        if (proj_transformed_count > 0) {
+            warnings.push_back(J::value(std::to_string(proj_transformed_count) +
+                               " pontos em EPSG:4674 (SIRGAS 2000) transformados via PROJ " + proj_xf.version +
+                               " para EPSG:4326 (visualizacao/GeoJSON), preservando coordenadas nativas."));
+        }
+
+        if (project_name.empty()) {
+            project_name = (role == "base" ? "Levantamento Base" : "Levantamento Rover");
         }
 
         J::object report{
             {"version", "0.2.1"},
             {"id", id},
+            {"project_name", project_name},
             {"role", role},
             {"target_date", date},
             {"source_sha256", sha256_hex(data)},
             {"inventory_status", inventory_status},
             {"total_obs_frames_mes", total_obs_frames},
+            {"proj_version", proj_xf.version},
             {"warnings", warnings},
             {"file_count", files.size()},
             {"unique_count", seen.size()},

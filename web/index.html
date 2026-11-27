@@ -53,7 +53,7 @@
       <div class="connection">
         <span class="connection-dot"></span>
         <span>Acesso local</span>
-        <span>Patch 002 · v0.2.0</span>
+        <span>Patch 002.1 · v0.2.1</span>
       </div>
     </div>
   </aside>
@@ -63,11 +63,11 @@
       <div class="crumb">
         <span class="crumb-root">GNSS-LAB</span>
         <span class="crumb-slash">/</span>
-        <strong>Levantamentos Ashtech ProMark 200</strong>
+        <strong id="survey-title">Levantamentos Ashtech ProMark 100 / 200</strong>
       </div>
       <div class="top-status">
         <span class="status-pulse"></span>
-        <span>Ambiente local</span>
+        <span>Ambiente local · v0.2.1</span>
       </div>
     </header>
 
@@ -109,16 +109,17 @@
       <div id="summary" class="metrics"></div>
 
       <section id="raw">
-        <h2>Observações GNSS</h2>
-        <p id="candidate">Importe uma sessão para examinar seus candidatos.</p>
+        <h2>Inventário completo &amp; Observações GNSS</h2>
+        <p id="candidate">Importe um levantamento para examinar seus arquivos CSV, brutos GNSS e auxiliares.</p>
         <div class="scroll">
           <table>
             <thead>
               <tr>
                 <th>Arquivo</th>
+                <th>Tipo</th>
                 <th>Bytes</th>
-                <th>Quadros válidos</th>
-                <th>Falhas CRC/comprimento</th>
+                <th>Quadros / Pontos</th>
+                <th>Falhas CRC</th>
                 <th>Semanas GPS</th>
                 <th>Diagnóstico</th>
                 <th>Ação</th>
@@ -166,21 +167,50 @@
 
       <section id="points">
         <h2>Pontos recuperados</h2>
-        <p id="points-summary">Coordenadas nativas de campo — não corrigidas. Altitude elipsoidal em metros.</p>
+        <p id="points-summary">Coordenadas nativas de campo — não corrigidas nem validadas. Altitude elipsoidal em metros.</p>
         <div id="exports"></div>
+        <div class="map-toolbar">
+          <div class="map-controls">
+            <label>Arquivo CSV
+              <select id="csv-filter"><option value="all">Todos os CSVs</option></select>
+            </label>
+            <label>Colorir por
+              <select id="color-by">
+                <option value="status">Status (RAW / SDGPS)</option>
+                <option value="altitude">Altitude h (m)</option>
+                <option value="hrms">HRMS</option>
+                <option value="vrms">VRMS</option>
+                <option value="pdop">PDOP</option>
+              </select>
+            </label>
+          </div>
+          <div class="map-controls">
+            <button type="button" id="zoom-in" class="outline small">+ Zoom</button>
+            <button type="button" id="zoom-out" class="outline small">− Zoom</button>
+            <button type="button" id="zoom-fit" class="outline small">Ajustar</button>
+          </div>
+        </div>
+        <div id="map-legend" class="map-legend" style="margin-bottom:8px"></div>
+        <div class="map-wrap">
+          <canvas id="map-canvas" width="760" height="360"></canvas>
+          <div id="point-detail" class="point-detail">
+            <strong>Ponto selecionado</strong>
+            <p style="margin:6px 0 0;font-size:.8rem">Clique em um ponto no mapa ou na tabela para inspecionar coordenadas nativas, transformação PROJ, origem e datas.</p>
+          </div>
+        </div>
         <div class="scroll">
           <table>
             <thead>
               <tr>
                 <th>ID</th>
-                <th>Descrição</th>
+                <th>Origem (CSV:linha)</th>
                 <th>CRS</th>
                 <th>Latitude (Y)</th>
                 <th>Longitude (X)</th>
                 <th>h (m)</th>
                 <th>Status</th>
-                <th>Horário / Ocup.</th>
-                <th>Antena (m)</th>
+                <th>Data original / Hipótese +1024s</th>
+                <th>Ocup. / Antena</th>
                 <th>Sat / PDOP</th>
                 <th>HRMS / VRMS</th>
                 <th>Registro</th>

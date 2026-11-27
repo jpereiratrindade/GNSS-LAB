@@ -1,10 +1,12 @@
 cmake_minimum_required(VERSION 3.25)
-project(gnss_lab VERSION 0.2.0 LANGUAGES CXX)
+project(gnss_lab VERSION 0.2.1 LANGUAGES CXX)
 
 find_package(OpenSSL REQUIRED)
 find_package(LibArchive REQUIRED)
 find_package(Boost CONFIG REQUIRED)
 find_package(Threads REQUIRED)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(PROJ REQUIRED IMPORTED_TARGET proj)
 
 add_library(gnss_core STATIC
     src/gnss/atom/rtcm3.cpp
@@ -16,7 +18,7 @@ add_library(gnss_core STATIC
 )
 target_include_directories(gnss_core PUBLIC src ${Boost_INCLUDE_DIRS})
 target_compile_options(gnss_core PRIVATE -std=c++26 -Wall -Wextra)
-target_link_libraries(gnss_core PUBLIC OpenSSL::Crypto LibArchive::LibArchive)
+target_link_libraries(gnss_core PUBLIC OpenSSL::Crypto LibArchive::LibArchive PkgConfig::PROJ)
 
 add_executable(gnss-lab src/main.cpp)
 target_compile_options(gnss-lab PRIVATE -std=c++26 -Wall -Wextra)
