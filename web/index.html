@@ -1,1 +1,206 @@
-<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>GNSS-LAB</title><link rel="stylesheet" href="/style.css"></head><body><aside><div class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="15"/><path d="M20 1v38M1 20h38M9 9l22 22M31 9L9 31"/><circle cx="20" cy="20" r="5"/></svg><div>GNSS-LAB<small>Geodésia de campo</small></div></div><nav><a href="#import">Importar levantamento</a><a href="#history">Histórico de auditorias</a><a href="#raw">Observações GNSS</a><a href="#points">Pontos recuperados</a><a href="#pipeline">Processamento</a></nav><footer>Sempre pronto.<br>Sempre incompleto.<br><small>Patch 001 · v0.1.0</small></footer></aside><main><header><div><small>LABECO / INFRAESTRUTURA CIENTÍFICA</small><h1>Levantamentos GNSS</h1></div><span class="state">Ambiente local</span></header><section id="import"><h2>Importar levantamento</h2><p>Preserve o ZIP original da base ou do rover. A auditoria não altera os dados.</p><form id="form"><label>Data de campo<input type="date" id="date" required></label><label>Receptor<select id="role"><option value="base">Base</option><option value="rover">Rover</option></select></label><label>Arquivo ZIP<input type="file" id="zip" accept=".zip" required></label><button id="submit">Importar e auditar</button></form><p id="status" role="status"></p></section><section id="history"><h2>Histórico</h2><label>Auditoria registrada<select id="runs"><option value="">Nenhuma selecionada</option></select></label></section><div id="summary" class="metrics"></div><section id="raw"><h2>Observações GNSS</h2><p id="candidate">Importe uma sessão para examinar seus candidatos.</p><div class="scroll"><table><thead><tr><th>Arquivo</th><th>Bytes</th><th>Quadros válidos</th><th>Falhas CRC/comprimento</th><th>Semanas GPS</th><th>Diagnóstico</th></tr></thead><tbody id="files"></tbody></table></div></section><section id="points"><h2>Pontos recuperados</h2><p>Coordenadas de campo — não corrigidas. Altitude elipsoidal em metros.</p><div id="exports"></div><div class="scroll"><table><thead><tr><th>ID</th><th>Descrição</th><th>Latitude</th><th>Longitude</th><th>h (m)</th><th>Registro</th></tr></thead><tbody id="pointrows"></tbody></table></div></section><section id="pipeline"><h2>Rumo à solução geodésica</h2><ol><li>Ingestão e auditoria — disponível</li><li>ATOM → RINEX validado — pendente</li><li>Ocupações e sincronização base/rover — pendente</li><li>Referência da base, RBMC/PPP e antenas — pendente</li><li>Processamento diferencial e ambiguidades — pendente</li><li>Controle de qualidade e exportação — pendente</li></ol><p><strong>Processamento bloqueado:</strong> recuperar os arquivos não comprova precisão centimétrica.</p><ul id="limitations"></ul></section></main><script src="/app.js"></script></body></html>
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#071e38">
+  <title>GNSS-LAB</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand">
+      <svg class="brand-logo" viewBox="0 0 40 40" aria-hidden="true">
+        <circle cx="20" cy="20" r="15"/>
+        <path d="M20 1v38M1 20h38M9 9l22 22M31 9L9 31"/>
+        <circle cx="20" cy="20" r="5"/>
+      </svg>
+      <div class="brand-words">
+        <span>LABECO · Geodésia</span>
+        <strong>GNSS-LAB</strong>
+      </div>
+    </div>
+    <p class="sidebar-subtitle">Auditoria e decodificação</p>
+    <div class="navlabel">ESPAÇO DE TRABALHO</div>
+    <nav aria-label="Navegação principal">
+      <a href="#import">Importar levantamento</a>
+      <a href="#history">Histórico de auditorias</a>
+      <a href="#raw">Observações GNSS</a>
+      <a href="#decode-panel">Decodificação ATOM</a>
+      <a href="#points">Pontos recuperados</a>
+      <a href="#pipeline">Processamento</a>
+    </nav>
+    <div class="sidebar-bottom">
+      <div class="side-note">
+        <span class="sister-principles-title">PRINCÍPIOS DE DESENVOLVIMENTO</span>
+        <ul class="sister-principles-list">
+          <li>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4C12 2 4 8 5 15l4 4c7 1 13-7 11-15Z"/><path d="M3 21 16 8M8 16v-5m0 5h5"/></svg>
+            <span>Simples, leve.</span>
+          </li>
+          <li>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>
+            <span>Sempre pronto.</span>
+          </li>
+          <li>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 8a9 9 0 1 0 0 8"/><path d="M20 3v6h-6"/></svg>
+            <span>Sempre incompleto!</span>
+          </li>
+        </ul>
+        <p>Originais imutáveis, derivados versionados e proveniência explícita.</p>
+      </div>
+      <div class="connection">
+        <span class="connection-dot"></span>
+        <span>Acesso local</span>
+        <span>Patch 002 · v0.2.0</span>
+      </div>
+    </div>
+  </aside>
+
+  <div class="workspace">
+    <header class="topbar">
+      <div class="crumb">
+        <span class="crumb-root">GNSS-LAB</span>
+        <span class="crumb-slash">/</span>
+        <strong>Levantamentos Ashtech ProMark 200</strong>
+      </div>
+      <div class="top-status">
+        <span class="status-pulse"></span>
+        <span>Ambiente local</span>
+      </div>
+    </header>
+
+    <main>
+      <section id="import">
+        <h2>Importar levantamento</h2>
+        <p>Preserve o ZIP original da base ou do rover. A auditoria e a decodificação não alteram os dados originais.</p>
+        <form id="form">
+          <label>Data de campo
+            <input type="date" id="date" required>
+          </label>
+          <label>Receptor
+            <select id="role">
+              <option value="base">Base</option>
+              <option value="rover">Rover</option>
+            </select>
+          </label>
+          <label>Arquivo ZIP
+            <input type="file" id="zip" accept=".zip" required>
+          </label>
+          <button id="submit" type="submit">Importar e auditar</button>
+        </form>
+        <p id="status" role="status"></p>
+      </section>
+
+      <section id="history">
+        <h2>Histórico</h2>
+        <div class="history-row">
+          <label>Auditoria registrada
+            <select id="runs">
+              <option value="">Nenhuma selecionada</option>
+            </select>
+          </label>
+          <button type="button" id="archive-run" class="outline danger hidden">Arquivar importação</button>
+        </div>
+        <div id="inventory-badge" style="margin-top:10px"></div>
+      </section>
+
+      <div id="summary" class="metrics"></div>
+
+      <section id="raw">
+        <h2>Observações GNSS</h2>
+        <p id="candidate">Importe uma sessão para examinar seus candidatos.</p>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Arquivo</th>
+                <th>Bytes</th>
+                <th>Quadros válidos</th>
+                <th>Falhas CRC/comprimento</th>
+                <th>Semanas GPS</th>
+                <th>Diagnóstico</th>
+                <th>Ação</th>
+              </tr>
+            </thead>
+            <tbody id="files"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="decode-panel">
+        <h2>Decodificação ATOM &amp; Derivados (Patch 002)</h2>
+        <p id="decode-status">Selecione um arquivo bruto acima e clique em <strong>Decodificar ATOM</strong> para gerar derivados versionados.</p>
+        <div id="decode-history" class="hidden" style="margin-bottom:12px">
+          <label>Execução derivada
+            <select id="decodes"></select>
+          </label>
+        </div>
+        <div id="decode-metrics" class="metrics"></div>
+        <div id="decode-exports" class="decode-exports"></div>
+        <div id="decode-warnings"></div>
+
+        <h3>Eventos e atributos (Grupo 4 · ATR)</h3>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Quadro</th>
+                <th>Offset (B)</th>
+                <th>Subtipo</th>
+                <th>Tipo</th>
+                <th>Valor / Identificador</th>
+                <th>Estado</th>
+              </tr>
+            </thead>
+            <tbody id="atr-rows"></tbody>
+          </table>
+        </div>
+
+        <h3>Observáveis (Grupo 2 · MES) e Skyplot</h3>
+        <div id="mes-notice" class="notice">
+          Nenhuma decodificação executada ainda. Observações de código/fase e skyplot não são fabricados quando a especificação ou posição de referência estão ausentes.
+        </div>
+      </section>
+
+      <section id="points">
+        <h2>Pontos recuperados</h2>
+        <p>Coordenadas de campo — não corrigidas. Altitude elipsoidal em metros.</p>
+        <div id="exports"></div>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Descrição</th>
+                <th>Latitude</th>
+                <th>Longitude</th>
+                <th>h (m)</th>
+                <th>Registro</th>
+              </tr>
+            </thead>
+            <tbody id="pointrows"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="pipeline">
+        <h2>Rumo à solução geodésica</h2>
+        <ol>
+          <li>Ingestão e auditoria — disponível (Patch 001)</li>
+          <li>Decodificação ATOM, eventos ATR e efemérides RTCM 1019 — experimental (Patch 002)</li>
+          <li>ATOM MES (2/v1) completo e RINEX OBS/NAV validado — pendente</li>
+          <li>Ocupações e sincronização base/rover — pendente</li>
+          <li>Referência da base, RBMC/PPP e antenas — pendente</li>
+          <li>Processamento diferencial (RTKLIB) e controle de qualidade — pendente</li>
+        </ol>
+        <p><strong>Processamento bloqueado (<code>ready_for_ppk: false</code>):</strong> recuperar e catalogar quadros não comprova precisão centimétrica.</p>
+        <ul id="limitations"></ul>
+      </section>
+    </main>
+  </div>
+</div>
+<script src="/app.js"></script>
+</body>
+</html>
