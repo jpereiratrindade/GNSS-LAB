@@ -35,21 +35,31 @@ async function json(url, opts) {
 
 let currentRunId = null;
 let currentAudit = null;
-let selectedPointKey = null;
+const selectedKeys = new Set();
 
-// Spatial map state (uses visualization_longitude / visualization_latitude in EPSG:4326)
 const mapState = {
+  mode: 'pan', // 'pan' | 'rect' | 'poly'
   scale: 1,
   offsetX: 0,
   offsetY: 0,
-  minLon: 0,
-  maxLon: 1,
-  minLat: 0,
-  maxLat: 1,
+  minX: 0,
+  maxX: 1,
+  minY: 0,
+  maxY: 1,
+  useProjected: false,
+  projCrs: '',
+  drawW: 900,
+  drawH: 460,
+  baseLeft: 30,
+  baseTop: 20,
   dragging: false,
   dragMoved: false,
+  startX: 0,
+  startY: 0,
   lastX: 0,
   lastY: 0,
+  rectNow: null,
+  polyPts: [],
   screenPts: [],
 };
 
@@ -63,30 +73,63 @@ function getFilteredPoints() {
   return (currentAudit.points || []).filter(p => csvSel === 'all' || p.source === csvSel);
 }
 
-function metricValue(p, mode) {
+function ptXY(p) {
+  if (mapState.useProjected && typeof p.projected_easting_m === 'number') {
+    return [p.projected_easting_m, p.projected_northing_m];
+  }
+  return [p.visualization_longitude ?? p.longitude, p.visualization_latitude ?? p.latitude];
+}
+
+function worldToScreen(wx, wy) {
+  const spanX = Math.max(mapState.maxX - mapState.minX, 1e-9);
+  const spanY = Math.max(mapState.maxY - mapState.minY, 1e-9);
+  const nx = (wx - mapState.minX) / spanX;
+  const ny = 1 - (wy - mapState.minY) / spanY;
+  return [
+    (mapState.baseLeft + nx * mapState.drawW) * mapState.scale + mapState.offsetX,
+    (mapState.baseTop + ny * mapState.drawH) * mapState.scale + mapState.offsetY,
+  ];
+}
+
+function screenToWorld(sx, sy) {
+  const spanX = Math.max(mapState.maxX - mapState.minX, 1e-9);
+  const spanY = Math.max(mapState.maxY - mapState.minY, 1e-9);
+  const bx = (sx - mapState.offsetX) / mapState.scale;
+  const by = (sy - mapState.offsetY) / mapState.scale;
+  const nx = (bx - mapState.baseLeft) / mapState.drawW;
+  const ny = (by - mapState.baseTop) / mapState.drawH;
+  return [
+    mapState.minX + nx * spanX,
+    mapState.minY + (1 - ny) * spanY,
+  ];
+}
+
+function metricValue(p, idx, mode) {
   const f = p.original_fields || {};
   if (mode === 'altitude') return typeof p.altitude_elipsoidal_m === 'number' ? p.altitude_elipsoidal_m : null;
-  if (mode === 'hrms') return f.HRMS ? parseFloat(f.HRMS) : null;
-  if (mode === 'vrms') return f.VRMS ? parseFloat(f.VRMS) : null;
-  if (mode === 'pdop') return f.PDOP ? parseFloat(f.PDOP) : null;
+  if (mode === 'hrms') return f.HRMS !== undefined && f.HRMS !== '' ? parseFloat(f.HRMS) : null;
+  if (mode === 'vrms') return f.VRMS !== undefined && f.VRMS !== '' ? parseFloat(f.VRMS) : null;
+  if (mode === 'pdop') return f.PDOP !== undefined && f.PDOP !== '' ? parseFloat(f.PDOP) : null;
+  if (mode === 'satellites') return f.Satellites !== undefined && f.Satellites !== '' ? parseFloat(f.Satellites) : null;
+  if (mode === 'occupation') return f['Occupation time'] !== undefined && f['Occupation time'] !== '' ? parseFloat(f['Occupation time']) : null;
+  if (mode === 'sequence') return idx + 1;
   return null;
 }
 
+function metricUnit(mode) {
+  if (mode === 'altitude' || mode === 'hrms' || mode === 'vrms') return 'm';
+  if (mode === 'occupation') return 's';
+  return '';
+}
+
 function rampColor(t) {
-  // Blue (#1a7dc4) -> Teal (#087f8c) -> Amber (#e2a024) -> Red (#bc3626)
   const c = Math.max(0, Math.min(1, t));
   if (c < 0.5) {
     const u = c * 2;
-    const r = Math.round(26 + (8 - 26) * u);
-    const g = Math.round(125 + (175 - 125) * u);
-    const b = Math.round(196 + (130 - 196) * u);
-    return `rgb(${r},${g},${b})`;
+    return `rgb(${Math.round(26 + (8 - 26) * u)},${Math.round(125 + (175 - 125) * u)},${Math.round(196 + (130 - 196) * u)})`;
   }
   const u = (c - 0.5) * 2;
-  const r = Math.round(8 + (188 - 8) * u);
-  const g = Math.round(175 + (54 - 175) * u);
-  const b = Math.round(130 + (38 - 130) * u);
-  return `rgb(${r},${g},${b})`;
+  return `rgb(${Math.round(8 + (188 - 8) * u)},${Math.round(175 + (54 - 175) * u)},${Math.round(130 + (38 - 130) * u)})`;
 }
 
 function statusColor(status) {
@@ -99,24 +142,72 @@ function statusColor(status) {
 function fitMapBounds() {
   const pts = getFilteredPoints().filter(p => typeof (p.visualization_longitude ?? p.longitude) === 'number');
   if (!pts.length) return;
-  let minLon = Infinity, maxLon = -Infinity, minLat = Infinity, maxLat = -Infinity;
+  mapState.useProjected = pts.every(p => typeof p.projected_easting_m === 'number' && typeof p.projected_northing_m === 'number');
+  mapState.projCrs = mapState.useProjected ? (pts[0].projected_crs || 'UTM') : 'EPSG:4326';
+
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
   for (const p of pts) {
-    const lon = p.visualization_longitude ?? p.longitude;
-    const lat = p.visualization_latitude ?? p.latitude;
-    if (lon < minLon) minLon = lon;
-    if (lon > maxLon) maxLon = lon;
-    if (lat < minLat) minLat = lat;
-    if (lat > maxLat) maxLat = lat;
+    const [x, y] = ptXY(p);
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
   }
-  const dLon = Math.max(maxLon - minLon, 1e-6);
-  const dLat = Math.max(maxLat - minLat, 1e-6);
-  mapState.minLon = minLon - dLon * 0.12;
-  mapState.maxLon = maxLon + dLon * 0.12;
-  mapState.minLat = minLat - dLat * 0.12;
-  mapState.maxLat = maxLat + dLat * 0.12;
+  const dx = Math.max(maxX - minX, mapState.useProjected ? 5.0 : 1e-5);
+  const dy = Math.max(maxY - minY, mapState.useProjected ? 5.0 : 1e-5);
+  mapState.minX = minX - dx * 0.12;
+  mapState.maxX = maxX + dx * 0.12;
+  mapState.minY = minY - dy * 0.12;
+  mapState.maxY = maxY + dy * 0.12;
   mapState.scale = 1;
   mapState.offsetX = 0;
   mapState.offsetY = 0;
+}
+
+function drawNorthArrow(ctx, x, y) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.fillStyle = '#ffffffdd';
+  ctx.strokeStyle = '#cadce7';
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.arc(0, 0, 18, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#071e38';
+  ctx.beginPath(); ctx.moveTo(0, -12); ctx.lineTo(-5, 4); ctx.lineTo(0, 1); ctx.lineTo(5, 4); ctx.closePath(); ctx.fill();
+  ctx.font = 'bold 10px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('N', 0, 14);
+  ctx.restore();
+}
+
+function drawScaleBar(ctx, canvasH) {
+  if (!mapState.useProjected) return;
+  const spanX = Math.max(mapState.maxX - mapState.minX, 1e-9);
+  const metersPerPx = spanX / (mapState.drawW * mapState.scale);
+  const targetPx = 110;
+  const rawMeters = metersPerPx * targetPx;
+  const steps = [1, 2, 5, 10, 20, 25, 50, 100, 200, 500, 1000, 2000, 5000];
+  let barMeters = steps[0];
+  for (const s of steps) {
+    if (s <= rawMeters * 1.4) barMeters = s;
+  }
+  const barPx = barMeters / metersPerPx;
+  const x0 = 18;
+  const y0 = canvasH - 18;
+  ctx.save();
+  ctx.fillStyle = '#ffffffdd';
+  ctx.fillRect(x0 - 6, y0 - 22, barPx + 12, 28);
+  ctx.strokeStyle = '#071e38';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(x0, y0 - 4);
+  ctx.lineTo(x0, y0);
+  ctx.lineTo(x0 + barPx, y0);
+  ctx.lineTo(x0 + barPx, y0 - 4);
+  ctx.stroke();
+  ctx.fillStyle = '#071e38';
+  ctx.font = 'bold 11px system-ui, sans-serif';
+  ctx.fillText(`${barMeters >= 1000 ? (barMeters / 1000) + ' km' : barMeters + ' m'} (${mapState.projCrs})`, x0, y0 - 8);
+  ctx.restore();
 }
 
 function drawMap() {
@@ -126,7 +217,6 @@ function drawMap() {
   const h = canvas.height;
   ctx.clearRect(0, 0, w, h);
 
-  // Subtle grid
   ctx.strokeStyle = '#e5edf4';
   ctx.lineWidth = 1;
   for (let x = 0; x < w; x += 60) {
@@ -148,19 +238,40 @@ function drawMap() {
     return;
   }
 
+  const spanX = Math.max(mapState.maxX - mapState.minX, 1e-9);
+  const spanY = Math.max(mapState.maxY - mapState.minY, 1e-9);
+  const cosLat = mapState.useProjected ? 1.0 : Math.cos(((mapState.minY + mapState.maxY) / 2) * Math.PI / 180);
+  const dataAspect = (spanX * cosLat) / spanY;
+  const viewAspect = w / h;
+
+  let drawW = w - 60;
+  let drawH = h - 50;
+  if (dataAspect > viewAspect) {
+    drawH = drawW / dataAspect;
+  } else {
+    drawW = drawH * dataAspect;
+  }
+  mapState.drawW = drawW;
+  mapState.drawH = drawH;
+  mapState.baseLeft = (w - drawW) / 2;
+  mapState.baseTop = (h - drawH) / 2;
+
   const mode = $('color-by').value;
-  let minVal = Infinity, maxVal = -Infinity;
+  const unit = metricUnit(mode);
+  let minVal = Infinity, maxVal = -Infinity, hasMissing = false;
   if (mode !== 'status') {
-    for (const p of pts) {
-      const v = metricValue(p, mode);
+    pts.forEach((p, idx) => {
+      const v = metricValue(p, idx, mode);
       if (v !== null && Number.isFinite(v)) {
         if (v < minVal) minVal = v;
         if (v > maxVal) maxVal = v;
+      } else {
+        hasMissing = true;
       }
-    }
+    });
     if (Number.isFinite(minVal)) {
-      const span = document.createElement('span');
-      span.textContent = `${mode.toUpperCase()}: mín ${minVal.toFixed(3)} → máx ${maxVal.toFixed(3)}`;
+      const uStr = unit ? ` (${unit})` : '';
+      const span = node('span', `${mode.toUpperCase()}${uStr}: ${minVal.toFixed(3)} → ${maxVal.toFixed(3)}`);
       const s1 = document.createElement('span');
       s1.innerHTML = `<i class="legend-swatch" style="background:${rampColor(0)}"></i>mín`;
       const s2 = document.createElement('span');
@@ -168,6 +279,11 @@ function drawMap() {
       const s3 = document.createElement('span');
       s3.innerHTML = `<i class="legend-swatch" style="background:${rampColor(1)}"></i>máx`;
       legend.append(span, s1, s2, s3);
+      if (hasMissing) {
+        const sm = document.createElement('span');
+        sm.innerHTML = `<i class="legend-swatch" style="background:#9aa8b4"></i>ausente`;
+        legend.append(sm);
+      }
     }
   } else {
     const statuses = [...new Set(pts.map(p => p.status_original || '—'))];
@@ -181,100 +297,140 @@ function drawMap() {
     }
   }
 
-  const spanLon = Math.max(mapState.maxLon - mapState.minLon, 1e-9);
-  const spanLat = Math.max(mapState.maxLat - mapState.minLat, 1e-9);
-  const cosLat = Math.cos(((mapState.minLat + mapState.maxLat) / 2) * Math.PI / 180);
-  const dataAspect = (spanLon * cosLat) / spanLat;
-  const viewAspect = w / h;
+  const showLabels = $('show-labels').checked;
+  const markerR = parseFloat($('marker-size').value || '4.5');
 
-  let drawW = w - 40;
-  let drawH = h - 40;
-  if (dataAspect > viewAspect) {
-    drawH = drawW / dataAspect;
-  } else {
-    drawW = drawH * dataAspect;
-  }
-  const baseLeft = (w - drawW) / 2;
-  const baseTop = (h - drawH) / 2;
+  pts.forEach((p, idx) => {
+    const [wx, wy] = ptXY(p);
+    const [sx, sy] = worldToScreen(wx, wy);
+    const isSel = selectedKeys.has(pointKey(p));
 
-  for (const p of pts) {
-    const lon = p.visualization_longitude ?? p.longitude;
-    const lat = p.visualization_latitude ?? p.latitude;
-    const nx = (lon - mapState.minLon) / spanLon;
-    const ny = 1 - (lat - mapState.minLat) / spanLat;
-    const sx = (baseLeft + nx * drawW) * mapState.scale + mapState.offsetX;
-    const sy = (baseTop + ny * drawH) * mapState.scale + mapState.offsetY;
-    const isSel = pointKey(p) === selectedPointKey;
-
-    let color = '#64788a';
+    let color = '#9aa8b4';
     if (mode === 'status') {
       color = statusColor(p.status_original);
     } else {
-      const v = metricValue(p, mode);
+      const v = metricValue(p, idx, mode);
       if (v !== null && Number.isFinite(minVal) && maxVal > minVal) {
         color = rampColor((v - minVal) / (maxVal - minVal));
-      } else if (v !== null) {
+      } else if (v !== null && Number.isFinite(v)) {
         color = rampColor(0.5);
       }
     }
 
     ctx.beginPath();
-    ctx.arc(sx, sy, isSel ? 7.5 : 4.5, 0, Math.PI * 2);
+    ctx.arc(sx, sy, isSel ? markerR + 3 : markerR, 0, Math.PI * 2);
     ctx.fillStyle = color;
     ctx.fill();
     ctx.lineWidth = isSel ? 2.5 : 1;
     ctx.strokeStyle = isSel ? '#071e38' : '#ffffff';
     ctx.stroke();
 
-    if (isSel || pts.length <= 20) {
+    if (showLabels || isSel || pts.length <= 15) {
       ctx.fillStyle = '#0c2844';
       ctx.font = isSel ? 'bold 11px system-ui, sans-serif' : '10px system-ui, sans-serif';
-      ctx.fillText(p.id || '', sx + 8, sy + 3);
+      ctx.fillText(p.id || '', sx + markerR + 4, sy + 3);
     }
 
     mapState.screenPts.push({ p, sx, sy });
+  });
+
+  // Active rectangle selection overlay
+  if (mapState.rectNow) {
+    const { x0, y0, x1, y1 } = mapState.rectNow;
+    ctx.save();
+    ctx.fillStyle = '#1a7dc422';
+    ctx.strokeStyle = '#1a7dc4';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([5, 3]);
+    ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+    ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+    ctx.restore();
   }
+
+  // Active polygon selection overlay
+  if (mapState.polyPts.length > 0) {
+    ctx.save();
+    ctx.strokeStyle = '#087f8c';
+    ctx.fillStyle = '#087f8c22';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    mapState.polyPts.forEach(([px, py], i) => {
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    });
+    ctx.stroke();
+    if (mapState.polyPts.length >= 3) ctx.fill();
+    for (const [px, py] of mapState.polyPts) {
+      ctx.beginPath(); ctx.arc(px, py, 3.5, 0, Math.PI * 2); ctx.fillStyle = '#087f8c'; ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  drawNorthArrow(ctx, w - 30, 30);
+  drawScaleBar(ctx, h);
 }
 
-function renderPointDetail(p) {
+function renderSelectionDetail() {
   const box = $('point-detail');
   box.replaceChildren();
-  const title = node('strong', `Ponto ${p.id || '—'} (${p.quality || 'nao_pos_processado'})`);
-  const dl = document.createElement('dl');
-  const f = p.original_fields || {};
+  const selPts = getFilteredPoints().filter(p => selectedKeys.has(pointKey(p)));
+  text('map-sel-count', `Selecionados: ${selPts.length}`);
 
-  const addItem = (k, v) => {
-    const dt = node('dt', k);
-    const dd = node('dd', v);
-    dl.append(dt, dd);
-  };
+  if (!selPts.length) {
+    box.append(node('strong', 'Ponto selecionado'));
+    const p = node('p', 'Clique em um ponto (Shift+clique para múltiplos) ou use Retângulo / Polígono.');
+    p.style.margin = '6px 0 0';
+    p.style.fontSize = '.8rem';
+    box.append(p);
+    return;
+  }
+
+  if (selPts.length > 1) {
+    const hs = selPts.map(p => p.altitude_elipsoidal_m).filter(v => typeof v === 'number');
+    const minH = hs.length ? Math.min(...hs).toFixed(3) : '—';
+    const maxH = hs.length ? Math.max(...hs).toFixed(3) : '—';
+    box.append(node('strong', `${selPts.length} pontos selecionados`));
+    const dl = document.createElement('dl');
+    const add = (k, v) => { dl.append(node('dt', k), node('dd', v)); };
+    add('IDs', selPts.slice(0, 12).map(p => p.id).join(', ') + (selPts.length > 12 ? ` (+${selPts.length - 12})` : ''));
+    add('Altitude h (m)', `mín ${minH} m · máx ${maxH} m`);
+    add('CRS projetado', mapState.projCrs || '—');
+    add('Estado científico', 'Recuperados em campo (não corrigidos nem validados)');
+    box.append(dl);
+    return;
+  }
+
+  const p = selPts[0];
+  const f = p.original_fields || {};
+  box.append(node('strong', `Ponto ${p.id || '—'} (${p.quality || 'nao_pos_processado'})`));
+  const dl = document.createElement('dl');
+  const addItem = (k, v) => { dl.append(node('dt', k), node('dd', v)); };
 
   addItem('Origem', `${p.source} : linha ${p.line}`);
   addItem('Estado científico', 'Recuperado em campo (não corrigido nem validado)');
   addItem('Coordenadas nativas', `${p.native_crs || '—'} · Lat ${p.latitude}, Lon ${p.longitude}, h=${p.altitude_elipsoidal_m} m`);
-  addItem('Visualização / GeoJSON', `${p.visualization_crs || '—'} · ${p.visualization_transform || '—'}`);
-  if (p.visualization_latitude !== undefined) {
-    addItem('Coords. EPSG:4326 (PROJ)', `Lat ${p.visualization_latitude}, Lon ${p.visualization_longitude}, h=${p.visualization_altitude_m} m`);
+  if (typeof p.projected_easting_m === 'number') {
+    addItem('Coordenadas projetadas', `${p.projected_crs} · E ${p.projected_easting_m.toFixed(3)} m, N ${p.projected_northing_m.toFixed(3)} m`);
   }
+  addItem('Visualização / GeoJSON', `${p.visualization_crs || '—'} · ${p.visualization_transform || '—'}`);
   const timeStr = f.Hour ? ` ${String(f.Hour).padStart(2, '0')}:${String(f.Minute || '').padStart(2, '0')}:${String(f.Second || '').padStart(2, '0')}.${String(f.Millisecond || '0').padStart(3, '0')}` : '';
   addItem('Data original (receptor)', `${p.date_original || '—'}${timeStr}`);
   addItem('Hipótese rollover (+1024 sem.)', p.date_plus_1024_weeks || '—');
   addItem('Status / Ocupação / Antena', `${p.status_original || '—'} · ${f['Occupation time'] || '—'} s · h_ant=${f['Antenna height'] || '—'} m`);
   addItem('Qualidade de campo', `Sat=${f.Satellites || '—'} · PDOP=${f.PDOP || '—'} · HRMS=${f.HRMS || '—'} · VRMS=${f.VRMS || '—'}`);
-
-  box.append(title, dl);
+  box.append(dl);
 }
 
-function selectPoint(p) {
-  selectedPointKey = pointKey(p);
-  renderPointDetail(p);
+function updateSelectionUI(scrollIntoView) {
+  renderSelectionDetail();
   drawMap();
-  renderPointsTable();
+  renderPointsTable(scrollIntoView);
 }
 
-function renderPointsTable() {
+function renderPointsTable(scrollIntoView) {
   const pts = getFilteredPoints();
   $('pointrows').replaceChildren();
+  let firstSelectedRow = null;
   for (const p of pts) {
     const f = p.original_fields || {};
     const dtOrig = p.date_original
@@ -284,6 +440,7 @@ function renderPointsTable() {
     const occAnt = `${f['Occupation time'] ? f['Occupation time'] + 's' : '—'} / ${f['Antenna height'] ? f['Antenna height'] + 'm' : '—'}`;
     const satPdop = f.Satellites ? `${f.Satellites} / ${f.PDOP ?? '—'}` : '—';
     const rms = f.HRMS ? `${f.HRMS} / ${f.VRMS ?? '—'}` : '—';
+    const isSel = selectedKeys.has(pointKey(p));
     row(
       'pointrows',
       [
@@ -300,10 +457,105 @@ function renderPointsTable() {
         rms,
         p.record_status,
       ],
-      () => selectPoint(p),
-      pointKey(p) === selectedPointKey
+      e => {
+        if (!e.shiftKey) selectedKeys.clear();
+        const k = pointKey(p);
+        if (e.shiftKey && selectedKeys.has(k)) selectedKeys.delete(k);
+        else selectedKeys.add(k);
+        updateSelectionUI(false);
+      },
+      isSel
     );
+    if (isSel && !firstSelectedRow) {
+      firstSelectedRow = $('pointrows').lastElementChild;
+    }
   }
+  if (scrollIntoView && firstSelectedRow) {
+    firstSelectedRow.scrollIntoView({ block: 'nearest' });
+  }
+}
+
+function downloadText(filename, content, mime) {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function exportPointsSubset(kind) {
+  const all = getFilteredPoints();
+  const sel = all.filter(p => selectedKeys.has(pointKey(p)));
+  const pts = sel.length > 0 ? sel : all;
+  if (!pts.length) return;
+  const tag = sel.length > 0 ? `selecao_${sel.length}` : 'todos';
+
+  if (kind === 'csv_proj') {
+    const lines = ['id,description,projected_crs,easting_m,northing_m,altitude_elipsoidal_m,native_crs,status_original,quality,source,line'];
+    for (const p of pts) {
+      lines.push([
+        JSON.stringify(p.id || ''),
+        JSON.stringify(p.description || ''),
+        JSON.stringify(p.projected_crs || ''),
+        p.projected_easting_m ?? '',
+        p.projected_northing_m ?? '',
+        p.altitude_elipsoidal_m ?? '',
+        JSON.stringify(p.native_crs || ''),
+        JSON.stringify(p.status_original || ''),
+        JSON.stringify(p.quality || ''),
+        JSON.stringify(p.source || ''),
+        p.line ?? '',
+      ].join(','));
+    }
+    downloadText(`pontos_projetados_${tag}.csv`, lines.join('\n') + '\n', 'text/csv; charset=utf-8');
+  } else if (kind === 'csv_nat') {
+    const lines = ['id,description,native_crs,longitude,latitude,altitude_elipsoidal_m,record_status,quality,source,sha256,line'];
+    for (const p of pts) {
+      lines.push([
+        JSON.stringify(p.id || ''),
+        JSON.stringify(p.description || ''),
+        JSON.stringify(p.native_crs || ''),
+        p.longitude ?? '',
+        p.latitude ?? '',
+        p.altitude_elipsoidal_m ?? '',
+        JSON.stringify(p.record_status || ''),
+        JSON.stringify(p.quality || ''),
+        JSON.stringify(p.source || ''),
+        JSON.stringify(p.sha256 || ''),
+        p.line ?? '',
+      ].join(','));
+    }
+    downloadText(`pontos_nativos_${tag}.csv`, lines.join('\n') + '\n', 'text/csv; charset=utf-8');
+  } else if (kind === 'png') {
+    const a = document.createElement('a');
+    a.href = $('map-canvas').toDataURL('image/png');
+    a.download = `mapa_${currentAudit?.project_name || 'gnss'}.png`;
+    a.click();
+  }
+}
+
+function pointInPoly(x, y, poly) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i];
+    const [xj, yj] = poly[j];
+    const intersect = ((yi > y) !== (yj > y)) && (x < ((xj - xi) * (y - yi)) / ((yj - yi) || 1e-12) + xi);
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function setMapMode(mode) {
+  mapState.mode = mode;
+  mapState.polyPts = [];
+  mapState.rectNow = null;
+  $('mode-pan').classList.toggle('active-tool', mode === 'pan');
+  $('mode-rect').classList.toggle('active-tool', mode === 'rect');
+  $('mode-poly').classList.toggle('active-tool', mode === 'poly');
+  $('map-canvas').classList.toggle('mode-select', mode !== 'pan');
+  drawMap();
 }
 
 function renderDecode(dec, ev) {
@@ -346,11 +598,7 @@ function renderDecode(dec, ev) {
   }
 
   $('decode-warnings').replaceChildren();
-  const allWarns = [
-    ...(ev?.occupation_warnings || []),
-    ...(dec.limitations || []),
-  ];
-  for (const w of allWarns) {
+  for (const w of [...(ev?.occupation_warnings || []), ...(dec.limitations || [])]) {
     const d = document.createElement('div');
     d.className = 'notice';
     d.textContent = w;
@@ -412,7 +660,7 @@ async function refreshDecodes(runId, selectExecId) {
 function show(a) {
   currentRunId = a.id;
   currentAudit = a;
-  selectedPointKey = null;
+  selectedKeys.clear();
   $('archive-run').classList.remove('hidden');
 
   const projLabel = a.project_name || (a.role === 'base' ? 'Base' : 'Rover');
@@ -503,7 +751,6 @@ function show(a) {
 
   text('candidate', `${projLabel} · ${a.role === 'base' ? 'Base' : 'Rover'} · ${a.target_date} · ${a.candidate_raw_files.length} candidato(s) convergente(s); não equivale a sessão validada.`);
 
-  // Populate CSV file filter
   const csvSources = [...new Set((a.points || []).map(p => p.source))];
   $('csv-filter').replaceChildren(node('option', `Todos os CSVs (${csvSources.length})`));
   $('csv-filter').firstChild.value = 'all';
@@ -520,12 +767,11 @@ function show(a) {
   text('points-summary', `${a.geographic_point_count} ponto(s) recuperado(s) · CRS nativo: ${crsLabel} · Observações MES: ${mesCount} · ready_for_ppk=${a.ready_for_ppk} (recuperados ≠ corrigidos/validados)`);
 
   fitMapBounds();
-  drawMap();
-  renderPointsTable();
+  updateSelectionUI(false);
 
   $('exports').replaceChildren();
   for (const [n, label] of [
-    ['points.csv', 'CSV (nativo)'],
+    ['points.csv', 'CSV nativo (completo)'],
     ['points.geojson', 'GeoJSON (EPSG:4326 via PROJ)'],
     ['audit.json', 'Auditoria JSON'],
   ]) {
@@ -535,6 +781,22 @@ function show(a) {
     e.className = 'pill';
     $('exports').append(e);
   }
+  const btnCsvNat = node('button', 'Exportar CSV nativo (seleção/filtro)');
+  btnCsvNat.type = 'button';
+  btnCsvNat.className = 'outline small';
+  btnCsvNat.addEventListener('click', () => exportPointsSubset('csv_nat'));
+
+  const btnCsvProj = node('button', 'Exportar CSV projetado (UTM)');
+  btnCsvProj.type = 'button';
+  btnCsvProj.className = 'outline small';
+  btnCsvProj.addEventListener('click', () => exportPointsSubset('csv_proj'));
+
+  const btnPng = node('button', 'Exportar Mapa (PNG)');
+  btnPng.type = 'button';
+  btnPng.className = 'outline small';
+  btnPng.addEventListener('click', () => exportPointsSubset('png'));
+
+  $('exports').append(btnCsvNat, btnCsvProj, btnPng);
 
   $('limitations').replaceChildren();
   a.limitations.forEach(v => $('limitations').append(node('li', v)));
@@ -567,13 +829,33 @@ $('runs').addEventListener('change', async () => {
 });
 
 $('csv-filter').addEventListener('change', () => {
-  selectedPointKey = null;
+  selectedKeys.clear();
   fitMapBounds();
-  drawMap();
-  renderPointsTable();
+  updateSelectionUI(false);
 });
 
 $('color-by').addEventListener('change', () => drawMap());
+$('show-labels').addEventListener('change', () => drawMap());
+$('marker-size').addEventListener('input', () => drawMap());
+
+$('point-search').addEventListener('input', () => {
+  const q = $('point-search').value.trim().toLowerCase();
+  selectedKeys.clear();
+  if (q) {
+    const matches = getFilteredPoints().filter(p => (p.id || '').toLowerCase().includes(q));
+    matches.forEach(p => selectedKeys.add(pointKey(p)));
+  }
+  updateSelectionUI(true);
+});
+
+$('mode-pan').addEventListener('click', () => setMapMode('pan'));
+$('mode-rect').addEventListener('click', () => setMapMode('rect'));
+$('mode-poly').addEventListener('click', () => setMapMode('poly'));
+$('clear-sel').addEventListener('click', () => {
+  selectedKeys.clear();
+  mapState.polyPts = [];
+  updateSelectionUI(false);
+});
 
 $('zoom-in').addEventListener('click', () => {
   const c = $('map-canvas');
@@ -600,12 +882,31 @@ $('zoom-fit').addEventListener('click', () => {
   drawMap();
 });
 
+$('map-expand').addEventListener('click', () => {
+  const sec = $('points');
+  sec.classList.toggle('map-expanded');
+  $('map-expand').textContent = sec.classList.contains('map-expanded') ? 'Compactar' : 'Expandir';
+  drawMap();
+});
+
+$('map-fullscreen').addEventListener('click', () => {
+  const sec = $('points');
+  if (!document.fullscreenElement) sec.requestFullscreen?.();
+  else document.exitFullscreen?.();
+});
+
 const mapCanvas = $('map-canvas');
+function canvasXY(e) {
+  const rect = mapCanvas.getBoundingClientRect();
+  return [
+    (e.clientX - rect.left) * (mapCanvas.width / rect.width),
+    (e.clientY - rect.top) * (mapCanvas.height / rect.height),
+  ];
+}
+
 mapCanvas.addEventListener('wheel', e => {
   e.preventDefault();
-  const rect = mapCanvas.getBoundingClientRect();
-  const mx = (e.clientX - rect.left) * (mapCanvas.width / rect.width);
-  const my = (e.clientY - rect.top) * (mapCanvas.height / rect.height);
+  const [mx, my] = canvasXY(e);
   const f = e.deltaY < 0 ? 1.2 : 1 / 1.2;
   mapState.offsetX = mx - (mx - mapState.offsetX) * f;
   mapState.offsetY = my - (my - mapState.offsetY) * f;
@@ -614,32 +915,78 @@ mapCanvas.addEventListener('wheel', e => {
 });
 
 mapCanvas.addEventListener('mousedown', e => {
-  mapState.dragging = true;
-  mapState.dragMoved = false;
-  mapState.lastX = e.clientX;
-  mapState.lastY = e.clientY;
+  const [mx, my] = canvasXY(e);
+  if (mapState.mode === 'rect') {
+    mapState.dragging = true;
+    mapState.startX = mx;
+    mapState.startY = my;
+    mapState.rectNow = { x0: mx, y0: my, x1: mx, y1: my };
+    return;
+  }
+  if (mapState.mode === 'pan') {
+    mapState.dragging = true;
+    mapState.dragMoved = false;
+    mapState.lastX = mx;
+    mapState.lastY = my;
+  }
 });
 
 window.addEventListener('mousemove', e => {
+  const [mx, my] = canvasXY(e);
+  if (currentAudit && mapState.screenPts.length) {
+    const [wx, wy] = screenToWorld(mx, my);
+    text(
+      'map-cursor',
+      mapState.useProjected
+        ? `Cursor (${mapState.projCrs}): E ${wx.toFixed(2)} m, N ${wy.toFixed(2)} m`
+        : `Cursor (EPSG:4326): Lon ${wx.toFixed(6)}, Lat ${wy.toFixed(6)}`
+    );
+  }
   if (!mapState.dragging) return;
-  const rect = mapCanvas.getBoundingClientRect();
-  const dx = (e.clientX - mapState.lastX) * (mapCanvas.width / rect.width);
-  const dy = (e.clientY - mapState.lastY) * (mapCanvas.height / rect.height);
-  if (Math.abs(dx) > 2 || Math.abs(dy) > 2) mapState.dragMoved = true;
-  mapState.offsetX += dx;
-  mapState.offsetY += dy;
-  mapState.lastX = e.clientX;
-  mapState.lastY = e.clientY;
-  drawMap();
+  if (mapState.mode === 'rect' && mapState.rectNow) {
+    mapState.rectNow.x1 = mx;
+    mapState.rectNow.y1 = my;
+    drawMap();
+    return;
+  }
+  if (mapState.mode === 'pan') {
+    const dx = mx - mapState.lastX;
+    const dy = my - mapState.lastY;
+    if (Math.abs(dx) > 2 || Math.abs(dy) > 2) mapState.dragMoved = true;
+    mapState.offsetX += dx;
+    mapState.offsetY += dy;
+    mapState.lastX = mx;
+    mapState.lastY = my;
+    drawMap();
+  }
 });
 
-window.addEventListener('mouseup', () => { mapState.dragging = false; });
+window.addEventListener('mouseup', e => {
+  if (!mapState.dragging) return;
+  mapState.dragging = false;
+  if (mapState.mode === 'rect' && mapState.rectNow) {
+    const r = mapState.rectNow;
+    const minX = Math.min(r.x0, r.x1), maxX = Math.max(r.x0, r.x1);
+    const minY = Math.min(r.y0, r.y1), maxY = Math.max(r.y0, r.y1);
+    mapState.rectNow = null;
+    if (!e.shiftKey) selectedKeys.clear();
+    for (const item of mapState.screenPts) {
+      if (item.sx >= minX && item.sx <= maxX && item.sy >= minY && item.sy <= maxY) {
+        selectedKeys.add(pointKey(item.p));
+      }
+    }
+    updateSelectionUI(true);
+  }
+});
 
 mapCanvas.addEventListener('click', e => {
-  if (mapState.dragMoved) return;
-  const rect = mapCanvas.getBoundingClientRect();
-  const mx = (e.clientX - rect.left) * (mapCanvas.width / rect.width);
-  const my = (e.clientY - rect.top) * (mapCanvas.height / rect.height);
+  const [mx, my] = canvasXY(e);
+  if (mapState.mode === 'poly') {
+    mapState.polyPts.push([mx, my]);
+    drawMap();
+    return;
+  }
+  if (mapState.mode !== 'pan' || mapState.dragMoved) return;
   let best = null, bestD2 = 16 * 16;
   for (const item of mapState.screenPts) {
     const d2 = (item.sx - mx) ** 2 + (item.sy - my) ** 2;
@@ -648,7 +995,25 @@ mapCanvas.addEventListener('click', e => {
       best = item.p;
     }
   }
-  if (best) selectPoint(best);
+  if (best) {
+    if (!e.shiftKey) selectedKeys.clear();
+    const k = pointKey(best);
+    if (e.shiftKey && selectedKeys.has(k)) selectedKeys.delete(k);
+    else selectedKeys.add(k);
+    updateSelectionUI(true);
+  }
+});
+
+mapCanvas.addEventListener('dblclick', e => {
+  if (mapState.mode !== 'poly' || mapState.polyPts.length < 3) return;
+  if (!e.shiftKey) selectedKeys.clear();
+  for (const item of mapState.screenPts) {
+    if (pointInPoly(item.sx, item.sy, mapState.polyPts)) {
+      selectedKeys.add(pointKey(item.p));
+    }
+  }
+  mapState.polyPts = [];
+  updateSelectionUI(true);
 });
 
 $('decodes').addEventListener('change', async () => {

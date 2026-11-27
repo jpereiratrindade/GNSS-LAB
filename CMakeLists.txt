@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(gnss_lab VERSION 0.2.1 LANGUAGES CXX)
+project(gnss_lab VERSION 0.2.2 LANGUAGES CXX)
 
 find_package(OpenSSL REQUIRED)
 find_package(LibArchive REQUIRED)

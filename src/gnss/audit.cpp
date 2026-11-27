@@ -183,6 +183,7 @@ struct ArchiveGuard {
 struct ProjTransform {
     PJ_CONTEXT* ctx = nullptr;
     PJ* pj = nullptr;
+    mutable std::map<std::string, PJ*> utm_cache;
     std::string version;
 
     ProjTransform() {
@@ -198,6 +199,9 @@ struct ProjTransform {
 
     ~ProjTransform() {
         if (pj) proj_destroy(pj);
+        for (auto& [k, p] : utm_cache) {
+            if (p) proj_destroy(p);
+        }
         if (ctx) proj_context_destroy(ctx);
     }
 
@@ -209,6 +213,46 @@ struct ProjTransform {
             return std::nullopt;
         }
         return std::make_tuple(out.xyz.x, out.xyz.y, std::isfinite(out.xyz.z) ? out.xyz.z : h);
+    }
+
+    struct UtmResult {
+        std::string epsg;
+        double easting_m = 0.0;
+        double northing_m = 0.0;
+    };
+
+    std::optional<UtmResult> to_utm(const std::string& src_crs, double lon, double lat, double h) const {
+        if (src_crs != "EPSG:4674" && src_crs != "EPSG:4326") {
+            return std::nullopt;
+        }
+        int zone = static_cast<int>(std::floor((lon + 180.0) / 6.0)) + 1;
+        zone = std::clamp(zone, 1, 60);
+        const bool south = lat < 0.0;
+        std::string dst_crs;
+        if (src_crs == "EPSG:4674" && south && zone >= 17 && zone <= 25) {
+            dst_crs = "EPSG:" + std::to_string(31960 + zone);
+        } else {
+            dst_crs = "EPSG:" + std::to_string((south ? 32700 : 32600) + zone);
+        }
+        const std::string key = src_crs + "->" + dst_crs;
+        PJ* p_utm = nullptr;
+        if (auto it = utm_cache.find(key); it != utm_cache.end()) {
+            p_utm = it->second;
+        } else {
+            PJ* raw = proj_create_crs_to_crs(ctx, src_crs.c_str(), dst_crs.c_str(), nullptr);
+            if (raw) {
+                p_utm = proj_normalize_for_visualization(ctx, raw);
+                proj_destroy(raw);
+            }
+            utm_cache[key] = p_utm;
+        }
+        if (!p_utm) return std::nullopt;
+        PJ_COORD c = proj_coord(lon, lat, h, 0.0);
+        PJ_COORD out = proj_trans(p_utm, PJ_FWD, c);
+        if (proj_errno(p_utm) != 0 || !std::isfinite(out.xyz.x) || !std::isfinite(out.xyz.y)) {
+            return std::nullopt;
+        }
+        return UtmResult{dst_crs, out.xyz.x, out.xyz.y};
     }
 };
 
@@ -425,6 +469,13 @@ std::string audit_zip(std::string_view data,
             p["visualization_latitude"] = viz_lat;
             p["visualization_altitude_m"] = viz_h;
             p["visualization_transform"] = viz_transform;
+
+            if (auto utm = proj_xf.to_utm(ncrs, nat_lon, nat_lat, nat_h)) {
+                p["projected_crs"] = utm->epsg;
+                p["projected_easting_m"] = utm->easting_m;
+                p["projected_northing_m"] = utm->northing_m;
+                p["projected_transform"] = "PROJ " + proj_xf.version + " (" + ncrs + " -> " + utm->epsg + ")";
+            }
 
             J::array coords{viz_lon, viz_lat, viz_h};
             auto props = p;

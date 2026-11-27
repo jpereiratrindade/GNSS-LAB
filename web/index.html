@@ -53,7 +53,7 @@
       <div class="connection">
         <span class="connection-dot"></span>
         <span>Acesso local</span>
-        <span>Patch 002.1 · v0.2.1</span>
+        <span>Patch 002.2 · v0.2.2</span>
       </div>
     </div>
   </aside>
@@ -67,7 +67,7 @@
       </div>
       <div class="top-status">
         <span class="status-pulse"></span>
-        <span>Ambiente local · v0.2.1</span>
+        <span>Ambiente local · v0.2.2</span>
       </div>
     </header>
 
@@ -181,21 +181,45 @@
                 <option value="hrms">HRMS</option>
                 <option value="vrms">VRMS</option>
                 <option value="pdop">PDOP</option>
+                <option value="satellites">Satélites</option>
+                <option value="occupation">Ocupação (s)</option>
+                <option value="sequence">Sequência</option>
               </select>
+            </label>
+            <label>Buscar ID
+              <input type="search" id="point-search" placeholder="Ex.: 0099" style="width:110px">
+            </label>
+            <label style="display:flex;align-items:center;gap:5px;padding-top:18px">
+              <input type="checkbox" id="show-labels"> Rótulos
+            </label>
+            <label>Marcador
+              <input type="range" id="marker-size" min="2" max="10" value="4.5" step="0.5" style="width:80px">
             </label>
           </div>
           <div class="map-controls">
-            <button type="button" id="zoom-in" class="outline small">+ Zoom</button>
-            <button type="button" id="zoom-out" class="outline small">− Zoom</button>
+            <button type="button" id="mode-pan" class="outline small active-tool">Pan/Clique</button>
+            <button type="button" id="mode-rect" class="outline small">Retângulo</button>
+            <button type="button" id="mode-poly" class="outline small">Polígono</button>
+            <button type="button" id="clear-sel" class="outline small">Limpar</button>
+            <button type="button" id="zoom-in" class="outline small">+</button>
+            <button type="button" id="zoom-out" class="outline small">−</button>
             <button type="button" id="zoom-fit" class="outline small">Ajustar</button>
+            <button type="button" id="map-expand" class="outline small">Expandir</button>
+            <button type="button" id="map-fullscreen" class="outline small">Tela cheia</button>
           </div>
         </div>
         <div id="map-legend" class="map-legend" style="margin-bottom:8px"></div>
         <div class="map-wrap">
-          <canvas id="map-canvas" width="760" height="360"></canvas>
+          <div class="map-stage">
+            <canvas id="map-canvas" width="960" height="500"></canvas>
+            <div class="map-hud">
+              <span id="map-cursor">Cursor: —</span>
+              <span id="map-sel-count">Selecionados: 0</span>
+            </div>
+          </div>
           <div id="point-detail" class="point-detail">
             <strong>Ponto selecionado</strong>
-            <p style="margin:6px 0 0;font-size:.8rem">Clique em um ponto no mapa ou na tabela para inspecionar coordenadas nativas, transformação PROJ, origem e datas.</p>
+            <p style="margin:6px 0 0;font-size:.8rem">Clique em um ponto no mapa ou na tabela para inspecionar coordenadas nativas, projeção UTM (PROJ), origem e datas.</p>
           </div>
         </div>
         <div class="scroll">
