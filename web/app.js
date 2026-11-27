@@ -204,9 +204,31 @@ function show(a) {
 
   text('candidate', `${a.role === 'base' ? 'Base' : 'Rover'} · ${a.target_date} · ${a.candidate_raw_files.length} candidato(s) convergente(s); não equivale a sessão validada.`);
 
+  const crsSet = [...new Set((a.points || []).map(p => p.native_crs).filter(Boolean))];
+  const crsLabel = crsSet.length ? crsSet.join(', ') : '—';
+  const mesCount = a.total_obs_frames_mes ?? 0;
+  text('points-summary', `${a.geographic_point_count} ponto(s) geográfico(s) · CRS nativo: ${crsLabel} · Observações MES: ${mesCount} · ready_for_ppk=${a.ready_for_ppk}`);
+
   $('pointrows').replaceChildren();
   for (const p of a.points) {
-    row('pointrows', [p.id, p.description, p.latitude, p.longitude, p.altitude_elipsoidal_m, p.record_status]);
+    const f = p.original_fields || {};
+    const dt = f.Year ? `${f.Year}-${String(f.Month || '').padStart(2, '0')}-${String(f.Day || '').padStart(2, '0')} ${String(f.Hour || '').padStart(2, '0')}:${String(f.Minute || '').padStart(2, '0')}:${String(f.Second || '').padStart(2, '0')}${f['Occupation time'] ? ` (${f['Occupation time']}s)` : ''}` : '—';
+    const satPdop = f.Satellites ? `${f.Satellites} / ${f.PDOP ?? '—'}` : '—';
+    const rms = f.HRMS ? `${f.HRMS} / ${f.VRMS ?? '—'}` : '—';
+    row('pointrows', [
+      p.id,
+      p.description,
+      p.native_crs || '—',
+      p.latitude,
+      p.longitude,
+      p.altitude_elipsoidal_m,
+      p.status_original || '—',
+      dt,
+      f['Antenna height'] || '—',
+      satPdop,
+      rms,
+      p.record_status,
+    ]);
   }
 
   $('exports').replaceChildren();

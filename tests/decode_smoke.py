@@ -127,8 +127,10 @@ def test_sirgas2000_csv(exe: pathlib.Path) -> None:
         audit = json.loads(audit_path.read_text())
         assert audit["point_count"] == 1
         assert audit["geographic_point_count"] == 1
+        assert audit["points"][0]["native_crs"] == "EPSG:4674"
         assert audit["points"][0]["crs_detected"] == "SIRGAS 2000"
-        assert abs(audit["points"][0]["latitude"] - (-31.34984490)) < 1e-8
+        assert abs(audit["points"][0]["longitude"] - (-54.01702844)) < 1e-8
+        assert abs(audit["points"][0]["latitude"] - (-31.34984527)) < 1e-8
 
 
 def test_http_decode_and_archive(exe: pathlib.Path, real_zip: pathlib.Path) -> None:

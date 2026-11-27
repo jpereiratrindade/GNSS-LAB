@@ -67,6 +67,9 @@ void parse_points_csv(std::string_view body,
                       const std::string& hash,
                       J::array& pts,
                       J::array& issues) {
+    if (body.starts_with("\xEF\xBB\xBF")) {
+        body.remove_prefix(3);
+    }
     std::istringstream in{std::string(body)};
     std::string line, wkt;
     std::vector<std::string> header;
@@ -98,6 +101,9 @@ void parse_points_csv(std::string_view body,
                                wkt.find("AXIS[\"Y\",North]") != std::string::npos &&
                                wkt.find("VERT_DATUM[\"Ellipsoid\"") != std::string::npos;
     const bool geo = is_wgs84 || is_sirgas2000;
+    const std::optional<std::string> native_crs =
+        is_wgs84 ? std::optional<std::string>("EPSG:4326")
+                 : (is_sirgas2000 ? std::optional<std::string>("EPSG:4674") : std::nullopt);
     const std::string crs_name = is_wgs84 ? "WGS 84" : (is_sirgas2000 ? "SIRGAS 2000" : "nao_confirmado");
 
     while (std::getline(in, line)) {
@@ -125,19 +131,21 @@ void parse_points_csv(std::string_view body,
                 {"record_status", row.size() == header.size() ? "completo" : "incompleto"},
                 {"status_original", safe_json_str(d["Status"])},
                 {"quality", "nao_pos_processado"},
+                {"native_crs", native_crs ? J::value(*native_crs) : J::value(nullptr)},
                 {"wkt", safe_json_str(wkt)},
                 {"original_fields", original},
             };
-            const bool ex = !d["Latitude"].empty() && !d["Longitude"].empty() && !d["Altitude"].empty();
-            auto lon = parse_finite_double(d[ex ? "Longitude" : "X"]);
-            auto lat = parse_finite_double(d[ex ? "Latitude" : "Y"]);
-            auto alt = parse_finite_double(d[ex ? "Altitude" : "Z"]);
+            auto lon = parse_finite_double(d["X"]);
+            auto lat = parse_finite_double(d["Y"]);
+            auto alt = parse_finite_double(d["Z"]);
             if (geo && lon && lat && alt && std::abs(*lon) <= 180.0 && std::abs(*lat) <= 90.0) {
                 p["crs_detected"] = crs_name;
                 p["longitude"] = *lon;
                 p["latitude"] = *lat;
                 p["altitude_elipsoidal_m"] = *alt;
-                p["coordinate_source"] = ex ? "Latitude/Longitude/Altitude" : "X/Y/Z inferidos pelos eixos WKT";
+                p["coordinate_source"] = is_wgs84
+                                             ? "X/Y/Z nativos (WGS 84 Long/Lat/Ellipsoid)"
+                                             : "X/Y/Z nativos (SIRGAS 2000 East/North/Ellipsoid)";
             } else {
                 issues.push_back(J::value("Linha " + std::to_string(line_no) + ": CRS/coordenadas nao confirmados"));
             }
@@ -291,12 +299,19 @@ std::string audit_zip(std::string_view data,
                         {"sha256", h},
                     });
                 }
-            } else if (fs::path(name).extension() == ".csv" || fs::path(name).extension() == ".CSV") {
-                J::array issues;
-                const auto before = pts.size();
-                parse_points_csv(buf_str, path, h, pts, issues);
-                f["point_count"] = pts.size() - before;
-                f["csv_issues"] = issues;
+            } else {
+                std::string ext = fs::path(name).extension().string();
+                for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                const bool looks_like_job_csv =
+                    buf_str.find("Id,Description,X,Y,Z,") != std::string::npos &&
+                    buf_str.find("COMPD_CS[") != std::string::npos;
+                if (ext == ".csv" || looks_like_job_csv) {
+                    J::array issues;
+                    const auto before = pts.size();
+                    parse_points_csv(buf_str, path, h, pts, issues);
+                    f["point_count"] = pts.size() - before;
+                    f["csv_issues"] = issues;
+                }
             }
             files.push_back(std::move(f));
         }
@@ -305,25 +320,36 @@ std::string audit_zip(std::string_view data,
         }
 
         J::array features;
+        std::size_t geo_point_count = 0;
+        std::size_t geojson_omitted_non_wgs84 = 0;
         std::ostringstream co;
-        co << "id,description,longitude,latitude,altitude_elipsoidal_m,record_status,quality,source,sha256,line\n"
+        co << "id,description,native_crs,longitude,latitude,altitude_elipsoidal_m,record_status,quality,source,sha256,line\n"
            << std::setprecision(15);
         for (const auto& pv : pts) {
             const auto& p = pv.as_object();
             if (!p.contains("longitude")) {
                 continue;
             }
-            J::array coords{p.at("longitude"), p.at("latitude"), p.at("altitude_elipsoidal_m")};
-            auto props = p;
-            props.erase("longitude");
-            props.erase("latitude");
-            features.push_back(J::object{
-                {"type", "Feature"},
-                {"geometry", J::object{{"type", "Point"}, {"coordinates", coords}}},
-                {"properties", props},
-            });
+            ++geo_point_count;
+            const std::string ncrs =
+                (p.contains("native_crs") && p.at("native_crs").is_string())
+                    ? std::string(p.at("native_crs").as_string())
+                    : "";
+            if (ncrs == "EPSG:4326") {
+                J::array coords{p.at("longitude"), p.at("latitude"), p.at("altitude_elipsoidal_m")};
+                auto props = p;
+                props.erase("longitude");
+                props.erase("latitude");
+                features.push_back(J::object{
+                    {"type", "Feature"},
+                    {"geometry", J::object{{"type", "Point"}, {"coordinates", coords}}},
+                    {"properties", props},
+                });
+            } else {
+                ++geojson_omitted_non_wgs84;
+            }
             auto q = [&](const char* k) { return csv_quote(p.at(k).as_string()); };
-            co << q("id") << ',' << q("description") << ','
+            co << q("id") << ',' << q("description") << ',' << csv_quote(ncrs) << ','
                << p.at("longitude").as_double() << ','
                << p.at("latitude").as_double() << ','
                << p.at("altitude_elipsoidal_m").as_double() << ','
@@ -332,32 +358,48 @@ std::string audit_zip(std::string_view data,
                << p.at("line").as_int64() << '\n';
         }
         write_binary_file(out / "points.csv", co.str());
-        write_binary_file(out / "points.geojson",
-                          J::serialize(J::object{{"type", "FeatureCollection"}, {"features", features}}));
+        J::object geojson_obj{{"type", "FeatureCollection"}, {"features", features}};
+        if (geojson_omitted_non_wgs84 > 0) {
+            geojson_obj["crs_note"] = "Pontos EPSG:4674 (SIRGAS 2000) omitidos do GeoJSON RFC 7946 por ausencia de transformacao documentada para WGS 84; utilize points.csv ou audit.json.";
+        }
+        write_binary_file(out / "points.geojson", J::serialize(geojson_obj));
 
         const std::string inventory_status =
-            gfile_count == 0 ? "sem_dados_gnss"
-                             : (total_obs_frames == 0 ? "inventario_sem_observacoes" : "levantamento_utilizavel");
+            total_obs_frames > 0
+                ? "levantamento_utilizavel"
+                : (geo_point_count > 0 && gfile_count > 0
+                       ? "pontos_sem_observacoes_mes"
+                       : (geo_point_count > 0
+                              ? "somente_pontos_campo"
+                              : (gfile_count > 0 ? "inventario_sem_observacoes" : "sem_dados_gnss")));
 
         J::array warnings;
-        if (gfile_count == 0) {
+        if (geo_point_count > 0 && total_obs_frames == 0) {
+            warnings.push_back(J::value(std::to_string(geo_point_count) +
+                               " pontos recuperados; observacoes brutas com MES nao localizadas neste ZIP. Correcao diferencial bloqueada."));
+        } else if (gfile_count == 0) {
             warnings.push_back("Nenhum arquivo bruto GNSS (padrao G*.DDD) reconhecido no ZIP.");
         } else if (total_obs_frames == 0) {
             warnings.push_back("Arquivos GNSS presentes sem quadros de observacao (grupo 2/v1).");
         }
+        if (geojson_omitted_non_wgs84 > 0) {
+            warnings.push_back(J::value(std::to_string(geojson_omitted_non_wgs84) +
+                               " pontos em EPSG:4674 (SIRGAS 2000) preservados em CSV/JSON nativos e omitidos do GeoJSON WGS 84."));
+        }
 
         J::object report{
-            {"version", "0.2.0"},
+            {"version", "0.2.1"},
             {"id", id},
             {"role", role},
             {"target_date", date},
             {"source_sha256", sha256_hex(data)},
             {"inventory_status", inventory_status},
+            {"total_obs_frames_mes", total_obs_frames},
             {"warnings", warnings},
             {"file_count", files.size()},
             {"unique_count", seen.size()},
             {"point_count", pts.size()},
-            {"geographic_point_count", features.size()},
+            {"geographic_point_count", geo_point_count},
             {"files", files},
             {"points", pts},
             {"candidate_raw_files", candidates},
