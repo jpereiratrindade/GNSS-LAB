@@ -98,6 +98,39 @@ def test_real_decode_cli(exe: pathlib.Path, real_zip: pathlib.Path) -> None:
         assert dec101["navigation_summary"]["rtcm1019_decoded_count"] == 20
 
 
+def test_sirgas2000_csv(exe: pathlib.Path) -> None:
+    import zipfile
+    sirgas_csv = (
+        'COMPD_CS["BRAZIL/SIRGAS 2000",GEOGCS["",DATUM["SIRGAS 2000=ITRF00,2000.4,SOAM",'
+        'SPHEROID["GRS 1980",6378137,298.257222101] ,TOWGS84[0, 0, 0, 0, 0, 0, 0]],'
+        'PRIMEM["Greenwich",0],UNIT["Degrees",0.0174532925199433],'
+        'AXIS["X",East],AXIS["Y",North]],VERT_CS["",VERT_DATUM["Ellipsoid",2002],'
+        'UNIT["Meters",1],AXIS["Height",Up]]]\n'
+        'Id,Description,X,Y,Z,Latitude,Longitude,Altitude,Delta X ECEF,Delta Y ECEF,'
+        'Delta Z ECEF,Satellites,PDOP,Status,GLONASS,HRMS,VRMS,Year,Month,Day,Hour,'
+        'Minute,Second,Millisecond,Occupation time,Antenna height,Antenna slant,'
+        'Offset distance,Offset bearing\n'
+        'pot21-11,,-54.01702844,-31.34984527,237.347,-31.34984490,-54.01702855,237.347,'
+        '0.000,0.000,0.000,5,2.6,RAW,N,1.469,2.414,2004,2,9,18,55,29,500,60,2.000,0,0.000,0.0\n'
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = pathlib.Path(tmp)
+        zpath = tmp_path / "sirgas_test.zip"
+        with zipfile.ZipFile(zpath, "w") as zf:
+            zf.writestr("testem0vel.csv", sirgas_csv)
+        audit_path = pathlib.Path(
+            subprocess.check_output(
+                [str(exe), "audit", str(zpath), str(tmp_path), "2026-11-26", "rover"],
+                text=True,
+            ).strip()
+        )
+        audit = json.loads(audit_path.read_text())
+        assert audit["point_count"] == 1
+        assert audit["geographic_point_count"] == 1
+        assert audit["points"][0]["crs_detected"] == "SIRGAS 2000"
+        assert abs(audit["points"][0]["latitude"] - (-31.34984490)) < 1e-8
+
+
 def test_http_decode_and_archive(exe: pathlib.Path, real_zip: pathlib.Path) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = pathlib.Path(tmp)
@@ -171,7 +204,8 @@ def main() -> None:
     real_zip = pathlib.Path(sys.argv[2])
     test_real_decode_cli(exe, real_zip)
     test_http_decode_and_archive(exe, real_zip)
-    print("PASS: Patch 002 CLI decode (G0338A07.102 e .101), RTCM 1019, ATR, derivados e HTTP decode/archive")
+    test_sirgas2000_csv(exe)
+    print("PASS: Patch 002 CLI decode (G0338A07.102 e .101), RTCM 1019, ATR, derivados, SIRGAS 2000 CSV e HTTP decode/archive")
 
 
 if __name__ == "__main__":

@@ -87,10 +87,18 @@ void parse_points_csv(std::string_view body,
         return;
     }
 
-    const bool geo = wkt.find("COMPD_CS[\"WGS 84\",GEOGCS[") != std::string::npos &&
-                     wkt.find("AXIS[\"Long\",East]") != std::string::npos &&
-                     wkt.find("AXIS[\"Lat\",North]") != std::string::npos &&
-                     wkt.find("VERT_DATUM[\"Ellipsoid\"") != std::string::npos;
+    const bool is_wgs84 = wkt.find("COMPD_CS[\"WGS 84\",GEOGCS[") != std::string::npos &&
+                          wkt.find("AXIS[\"Long\",East]") != std::string::npos &&
+                          wkt.find("AXIS[\"Lat\",North]") != std::string::npos &&
+                          wkt.find("VERT_DATUM[\"Ellipsoid\"") != std::string::npos;
+    const bool is_sirgas2000 = wkt.find("COMPD_CS[\"BRAZIL/SIRGAS 2000\",GEOGCS[") != std::string::npos &&
+                               wkt.find("DATUM[\"SIRGAS 2000") != std::string::npos &&
+                               wkt.find("UNIT[\"Degrees\"") != std::string::npos &&
+                               wkt.find("AXIS[\"X\",East]") != std::string::npos &&
+                               wkt.find("AXIS[\"Y\",North]") != std::string::npos &&
+                               wkt.find("VERT_DATUM[\"Ellipsoid\"") != std::string::npos;
+    const bool geo = is_wgs84 || is_sirgas2000;
+    const std::string crs_name = is_wgs84 ? "WGS 84" : (is_sirgas2000 ? "SIRGAS 2000" : "nao_confirmado");
 
     while (std::getline(in, line)) {
         ++line_no;
@@ -125,6 +133,7 @@ void parse_points_csv(std::string_view body,
             auto lat = parse_finite_double(d[ex ? "Latitude" : "Y"]);
             auto alt = parse_finite_double(d[ex ? "Altitude" : "Z"]);
             if (geo && lon && lat && alt && std::abs(*lon) <= 180.0 && std::abs(*lat) <= 90.0) {
+                p["crs_detected"] = crs_name;
                 p["longitude"] = *lon;
                 p["latitude"] = *lat;
                 p["altitude_elipsoidal_m"] = *alt;
