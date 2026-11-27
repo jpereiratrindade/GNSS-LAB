@@ -1,0 +1,4 @@
+/build/
+/var/
+/.backup-*/
+__pycache__/
