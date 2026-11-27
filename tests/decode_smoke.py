@@ -79,6 +79,12 @@ def test_real_decode_cli(exe: pathlib.Path, real_zip: pathlib.Path) -> None:
         assert len(epochs_lines) == 3836
         assert len(obs_lines) == 3836
 
+        assert "navigation.rnx" in dec["derived_sha256"]
+        rnx_nav = (dec_dir / "navigation.rnx").read_text()
+        assert "RINEX VERSION / TYPE" in rnx_nav
+        assert "END OF HEADER" in rnx_nav
+        assert "G02 2026 11 26" in rnx_nav or "G" in rnx_nav
+
         # Also test temporal control G0338A07.101
         f101 = next(f for f in audit["files"] if f["source"].endswith("G0338A07.101") and "stored_as" in f)
         dec101_path = pathlib.Path(

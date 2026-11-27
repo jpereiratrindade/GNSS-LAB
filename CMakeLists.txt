@@ -11,6 +11,7 @@ add_library(gnss_core STATIC
     src/gnss/atom/atom.cpp
     src/gnss/time/gps_time.cpp
     src/gnss/observations/decoder.cpp
+    src/gnss/rinex/rinex_nav.cpp
     src/gnss/audit.cpp
 )
 target_include_directories(gnss_core PUBLIC src ${Boost_INCLUDE_DIRS})

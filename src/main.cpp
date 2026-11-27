@@ -208,13 +208,15 @@ void serve(const fs::path& root, const fs::path& web, unsigned short port) {
                                     }
                                 }
                                 res.body() = J::serialize(list);
-                            } else if (std::regex_match(target, m, std::regex("/api/runs/([0-9]+)/decoded/(dec-[0-9]+)/(decode.json|epochs.csv|observations.csv|events.json|navigation.jsonl)"))) {
+                            } else if (std::regex_match(target, m, std::regex("/api/runs/([0-9]+)/decoded/(dec-[0-9]+)/(decode.json|epochs.csv|observations.csv|events.json|navigation.jsonl|navigation.rnx)"))) {
                                 const auto name = m[3].str();
                                 res.body() = gnss::read_binary_file(root / m[1].str() / "decoded" / m[2].str() / name);
                                 if (name.ends_with(".csv")) {
                                     res.set(H::field::content_type, "text/csv; charset=utf-8");
                                 } else if (name == "navigation.jsonl") {
                                     res.set(H::field::content_type, "application/x-ndjson; charset=utf-8");
+                                } else if (name == "navigation.rnx") {
+                                    res.set(H::field::content_type, "text/plain; charset=utf-8");
                                 }
                                 if (name != "decode.json" && name != "events.json") {
                                     res.set(H::field::content_disposition, "attachment; filename=" + name);

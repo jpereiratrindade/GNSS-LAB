@@ -1,6 +1,7 @@
 #include "gnss/observations/decoder.hpp"
 #include "gnss/atom/atom.hpp"
 #include "gnss/common.hpp"
+#include "gnss/rinex/rinex_nav.hpp"
 #include "gnss/time/gps_time.hpp"
 
 #include <boost/json.hpp>
@@ -271,6 +272,8 @@ DecodeResult decode_raw_to_derived(const std::filesystem::path& run_dir,
         const auto fn_date = time::parse_ashtech_filename_date(
             std::filesystem::path(effective_opts.source_name).filename().string());
         J::array rollover_arr;
+        int resolved_week = 0;
+        int resolved_leap_s = 18;
         for (const auto& [w, cnt] : summary.gps_week_mod1024) {
             const auto cands = time::resolve_rollover_candidates(
                 static_cast<int>(w),
@@ -278,6 +281,10 @@ DecodeResult decode_raw_to_derived(const std::filesystem::path& run_dir,
                 fn_date ? fn_date->plus_1024_weeks_date : "",
                 "");
             for (const auto& c : cands) {
+                if (resolved_week == 0) {
+                    resolved_week = c.absolute_gps_week;
+                    resolved_leap_s = c.gps_minus_utc_s;
+                }
                 rollover_arr.push_back(J::object{
                     {"week_mod1024", w},
                     {"rollover_cycles", c.rollover_cycles},
@@ -288,6 +295,22 @@ DecodeResult decode_raw_to_derived(const std::filesystem::path& run_dir,
                     {"leap_table_version", c.leap_table_version},
                 });
             }
+        }
+
+        J::object derived_sha{
+            {"events.json", sha256_hex(events_str)},
+            {"navigation.jsonl", sha256_hex(nav_str)},
+            {"epochs.csv", sha256_hex(epochs_str)},
+            {"observations.csv", sha256_hex(obs_str)},
+        };
+
+        if (auto rnx_nav = rinex::generate_rinex304_nav(
+                summary.nav_records,
+                resolved_week,
+                resolved_leap_s,
+                "SOURCE SHA256: " + effective_opts.source_sha256.substr(0, 16))) {
+            write_binary_file(pending_dir / "navigation.rnx", *rnx_nav);
+            derived_sha["navigation.rnx"] = sha256_hex(*rnx_nav);
         }
 
         J::array prns_arr;
@@ -324,12 +347,7 @@ DecodeResult decode_raw_to_derived(const std::filesystem::path& run_dir,
                 {"note", "convbin (RTKLIB 2.4.3) nao decodifica RTCM 4095 ATOM; subtipos MES 2/v1 aguardam especificacao ATOM v1.x ou conversor do fabricante."},
             }},
             {"field_matrix", build_field_matrix_json()},
-            {"derived_sha256", J::object{
-                {"events.json", sha256_hex(events_str)},
-                {"navigation.jsonl", sha256_hex(nav_str)},
-                {"epochs.csv", sha256_hex(epochs_str)},
-                {"observations.csv", sha256_hex(obs_str)},
-            }},
+            {"derived_sha256", derived_sha},
             {"ready_for_ppk", false},
             {"limitations", J::array{
                 "Grupo MES (2/v1) catalogado por quadro e offset; medidas (pseudodistancia, fase, Doppler, C/N0) permanecem nulas ate obtencao da especificacao ATOM v1.x.",

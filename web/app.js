@@ -51,13 +51,17 @@ function renderDecode(dec, ev) {
   }
 
   $('decode-exports').replaceChildren();
-  for (const [fn, label] of [
+  const exportItems = [
     ['decode.json', 'Manifesto decode.json'],
     ['events.json', 'Eventos ATR (JSON)'],
     ['navigation.jsonl', 'Navegação (JSONL)'],
     ['epochs.csv', 'Épocas (CSV)'],
     ['observations.csv', 'Observações (CSV)'],
-  ]) {
+  ];
+  if (dec.derived_sha256?.['navigation.rnx']) {
+    exportItems.push(['navigation.rnx', 'RINEX 3.04 NAV (.rnx)']);
+  }
+  for (const [fn, label] of exportItems) {
     const a = node('a', label);
     a.href = `/api/runs/${currentRunId}/decoded/${dec.exec_id}/${fn}`;
     a.download = fn;
