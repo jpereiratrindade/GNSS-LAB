@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+PORT="${GNSS_PORT:-8791}"
+PRINT_ONLY=0
+
+while (($# > 0)); do
+  case "$1" in
+    --port)
+      PORT="${2:-}"
+      shift 2
+      ;;
+    --print)
+      PRINT_ONLY=1
+      shift
+      ;;
+    -h|--help)
+      echo "Uso: gnss-open [--port 8791] [--print]"
+      exit 0
+      ;;
+    *)
+      echo "Opcao desconhecida: $1" >&2
+      exit 2
+      ;;
+  esac
+done
+
+RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/gnss-lab-$(id -u)}"
+if [[ -n "${XDG_RUNTIME_DIR:-}" ]]; then
+  SESSION_FILE="${XDG_RUNTIME_DIR}/gnss-lab/session-${PORT}.json"
+else
+  SESSION_FILE="${RUNTIME_DIR}/session-${PORT}.json"
+fi
+
+if [[ ! -f "${SESSION_FILE}" ]]; then
+  echo "Arquivo de sessao nao encontrado: ${SESSION_FILE}" >&2
+  echo "Verifique se gnss-lab.service esta ativo (systemctl --user status gnss-lab.service)." >&2
+  exit 1
+fi
+
+LAUNCH_URL="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["launch_url"])' "${SESSION_FILE}")"
+
+if [[ "${PRINT_ONLY}" -eq 1 ]]; then
+  echo "${LAUNCH_URL}"
+  exit 0
+fi
+
+echo "Abrindo GNSS-LAB para usuario $(id -un): ${LAUNCH_URL%%\?*}"
+if command -v xdg-open >/dev/null 2>&1; then
+  nohup xdg-open "${LAUNCH_URL}" >/dev/null 2>&1 &
+else
+  echo "${LAUNCH_URL}"
+fi

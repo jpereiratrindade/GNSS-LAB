@@ -22,6 +22,15 @@
       </div>
     </div>
     <p class="sidebar-subtitle">Auditoria, cartografia e decodificação</p>
+    <div class="sidebar-identity" aria-live="polite">
+      <div class="connection-badge">
+        <span class="connection-dot" id="conn-dot"></span>
+        <span id="conn-label">Verificando</span>
+      </div>
+      <div class="os-user-badge hidden" id="os-user-badge">
+        <span id="os-user-text"></span>
+      </div>
+    </div>
     <div class="navlabel">ESPAÇO DE TRABALHO</div>
     <nav aria-label="Navegação principal" id="navigation">
       <button type="button" class="nav-btn active" data-view="levantamentos"><span>⇩</span> Levantamentos &amp; Importação</button>
@@ -286,6 +295,18 @@
         </section>
       </div>
     </main>
+  </div>
+</div>
+<div class="session-overlay hidden" id="session-unlock-overlay" role="dialog" aria-modal="true" aria-labelledby="session-unlock-title">
+  <div class="session-card">
+    <h2 id="session-unlock-title">Sessão local do OS</h2>
+    <p>O GNSS-LAB exige o token da sessão do usuário logado neste sistema.</p>
+    <p class="session-hint">Abra via <code>gnss-open</code> ou cole o token gravado no arquivo de sessão <code>0600</code>.</p>
+    <form id="session-unlock-form" class="session-form">
+      <input type="password" id="session-token-input" placeholder="Token da sessão local" autocomplete="off" required>
+      <button type="submit" id="session-unlock-btn">Desbloquear sessão</button>
+    </form>
+    <p id="session-unlock-error" class="session-error hidden"></p>
   </div>
 </div>
 <script src="/app.js"></script>

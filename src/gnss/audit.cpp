@@ -268,7 +268,8 @@ std::string capitalize_project(std::string s) {
 std::string audit_zip(std::string_view data,
                       const fs::path& root,
                       const std::string& date,
-                      const std::string& role) {
+                      const std::string& role,
+                      const identity::OsIdentity* actor) {
     if (role != "base" && role != "rover") {
         throw std::runtime_error("Papel invalido");
     }
@@ -563,6 +564,14 @@ std::string audit_zip(std::string_view data,
             }},
         };
 
+        if (actor != nullptr) {
+            report["imported_by"] = actor->account;
+            report["os_account"] = actor->account;
+            report["os_uid"] = actor->uid;
+            report["os_host"] = actor->hostname;
+            report["identity_source"] = actor->identity_source;
+        }
+
         write_binary_file(out / "audit.json", J::serialize(report));
         fs::rename(out, root / id);
         return id;
@@ -572,7 +581,9 @@ std::string audit_zip(std::string_view data,
     }
 }
 
-void archive_run(const fs::path& run_dir, const std::string& reason) {
+void archive_run(const fs::path& run_dir,
+                 const std::string& reason,
+                 const identity::OsIdentity* actor) {
     if (!fs::is_regular_file(run_dir / "audit.json")) {
         throw std::runtime_error("Auditoria inexistente");
     }
@@ -584,6 +595,13 @@ void archive_run(const fs::path& run_dir, const std::string& reason) {
         {"archived_at_unix", now_s},
         {"reason", safe_json_str(reason)},
     };
+    if (actor != nullptr) {
+        meta["archived_by"] = actor->account;
+        meta["os_account"] = actor->account;
+        meta["os_uid"] = actor->uid;
+        meta["os_host"] = actor->hostname;
+        meta["identity_source"] = actor->identity_source;
+    }
     write_binary_file(run_dir / "meta.json", J::serialize(meta));
 }
 

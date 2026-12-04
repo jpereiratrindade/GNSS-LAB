@@ -26,9 +26,50 @@ function row(t, values, onClick, selected) {
   $(t).append(r);
 }
 
+function setIdentityUI(session) {
+  const dot = $('conn-dot');
+  const connLabel = $('conn-label');
+  const userBadge = $('os-user-badge');
+  const userText = $('os-user-text');
+  const overlay = $('session-unlock-overlay');
+  if (session && session.authenticated && session.os_identity && session.os_identity.username) {
+    if (dot) dot.classList.remove('offline');
+    if (connLabel) connLabel.textContent = 'Conectado';
+    if (userText) userText.textContent = `Logado · ${session.os_identity.username}`;
+    if (userBadge) userBadge.classList.remove('hidden');
+    if (overlay) overlay.classList.add('hidden');
+  } else {
+    if (dot) dot.classList.add('offline');
+    if (connLabel) connLabel.textContent = 'Sessão bloqueada';
+    if (userText) userText.textContent = '';
+    if (userBadge) userBadge.classList.add('hidden');
+    if (overlay) overlay.classList.remove('hidden');
+  }
+}
+
+async function loadSession() {
+  try {
+    const s = await fetch('/api/session');
+    if (s.status === 401) {
+      setIdentityUI(null);
+      return null;
+    }
+    if (!s.ok) return null;
+    const data = await s.json();
+    setIdentityUI(data);
+    return data;
+  } catch (_) {
+    return null;
+  }
+}
+
 async function json(url, opts) {
   const r = await fetch(url, opts);
   const a = await r.json();
+  if (r.status === 401) {
+    setIdentityUI(null);
+    throw Error(a.error || 'Sessão local não autenticada');
+  }
   if (!r.ok) throw Error(a.error || `HTTP ${r.status}`);
   return a;
 }
@@ -1116,4 +1157,32 @@ $('form').addEventListener('submit', async e => {
   }
 });
 
-refresh().catch(e => text('status', e.message));
+if ($('session-unlock-form')) {
+  $('session-unlock-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const errEl = $('session-unlock-error');
+    if (errEl) errEl.classList.add('hidden');
+    try {
+      const tok = ($('session-token-input').value || '').trim();
+      const s = await json('/api/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: tok }),
+      });
+      setIdentityUI(s);
+      $('session-token-input').value = '';
+      await refresh();
+    } catch (err) {
+      if (errEl) {
+        errEl.textContent = err.message;
+        errEl.classList.remove('hidden');
+      }
+    }
+  });
+}
+
+(async () => {
+  const s = await loadSession();
+  if (!s || !s.authenticated) return;
+  await refresh();
+})().catch(e => text('status', e.message));
